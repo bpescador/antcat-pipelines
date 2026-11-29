@@ -73,9 +73,36 @@ def headword_segment(body):
     return body[:end + nxt.start()] if nxt else body
 
 
+# Spellings of the headword itself that L&S prints in the headword's grammar (29 Nov 2026, Brian: "Latin has an
+# adjective bicolorus ... Lewis & Short records this alongside bicolor"): "bĭcŏlor, ōris (bĭcŏlōrus, a, um, Vop. Aur.
+# 13)"; "bĭcŏlor ... access. form bĭcŭbĭ-tus, a, um"; "old form duidens". The first index missed them: only the first
+# <orth> was read. An <orth> counts when it stands before the first <sense>, or inside the headword segment right
+# after a word that introduces another spelling; derived words (Hence, Derivv., Subst.) stay out.
+VARIANT_CUE = re.compile(r'(form|also|or|written|collat\.?|access\.?|old|later|ante-class\.|post-class\.|=)\W*$', re.I)
+ORTH_RE = re.compile(r'<orth\b[^>]*>(.*?)</orth>', re.S)
+
+
+def variants(head):
+    out, first_sense = [], head.find('<sense')
+    for i, m in enumerate(ORTH_RE.finditer(head)):
+        if i == 0:
+            continue
+        before = re.sub(r'<[^>]+>', '', head[max(0, m.start() - 80):m.start()])
+        if not (first_sense < 0 or m.start() < first_sense or VARIANT_CUE.search(before)):
+            continue
+        if re.search(r'(Hence|Derivv?\.|Subst\.|Dim\.|Adv\.)\W*$', before):
+            continue
+        it = re.match(r'\s*,?\s*<itype>(.*?)</itype>', head[m.end():m.end() + 60], re.S)
+        vorth = html.unescape(re.sub(r'<[^>]+>', '', m.group(1))).strip()
+        if vorth.startswith('-') or vorth.endswith('-') or ' ' in vorth:
+            continue  # an abbreviated part of a compound ("-moestus" under per-maestus, "poll-"), not a spelling
+        out.append((vorth, it.group(1).strip() if it else ''))
+    return out
+
+
 def build(ls_path, out_path):
     text = open(ls_path, encoding='utf-8').read()
-    n = 0
+    n = v = 0
     with open(out_path, 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh, delimiter='\t', lineterminator='\n')
         w.writerow(['key', 'headword', 'kind', 'itype', 'gen', 'pos', 'entry', 'gloss'])
@@ -97,7 +124,15 @@ def build(ls_path, out_path):
             w.writerow([key, orth, kind_of(itype, gen, pos, body, orth, a.get('key', '')), itype, gen, pos,
                         a.get('id', ''), gloss])
             n += 1
-    print(f'{n} entries -> {out_path}')
+            for k, (vorth, vitype) in enumerate(variants(head), 1):
+                vkey = fold(vorth).replace('-', '')
+                if not vkey or vkey == key:
+                    continue
+                vkind = kind_of(vitype or itype, '' if vitype else gen, pos, '', vorth, '')
+                w.writerow([vkey, f'{vorth} (variant under {orth})', vkind, vitype or itype, '' if vitype else gen, pos,
+                            f"{a.get('id', '')}v{k}", gloss])
+                v += 1
+    print(f'{n} entries, {v} variant spellings -> {out_path}')
 
 
 def load(index_path):
