@@ -10,6 +10,12 @@
 #   5 production: the rest (the canary group shows as held: already written)
 #   6 logs to the Mac, md5 compared with the servers'
 #   7 cleanup of both servers by name, staging hold removed
+# Holds: /root/antcat-staging-hold on staging and /root/antcat-prod-hold on production (first line: who and why). The
+# production hold stops the automatic deploy of antcat.org (AntCat PR #1636) while a write is in progress. A run refuses
+# to start if either hold is set by anyone else, so two runs (or a run and someone's deploy) never overlap.
+# Logs by run (29 Nov 2026): every log a step writes is recorded in $TAG.files on that server; the log and cleanup
+# steps take only those files, so finishing one tag never removes another tag's logs (the A to C cleanup of 29 Nov
+# removed D's staging logs, matched by pattern).
 # Anything but "yes" stops the run with nothing further written; files and the hold then stay for a rerun.
 #
 # Usage:
@@ -34,45 +40,61 @@ ST=root@143.244.182.132; PR=antcat; T=/var/www/antcat-2/tmp
 IMD5=$(md5 -q "$INPUT"); RMD5=$(md5 -q "$RUNNER"); SMD5=$(md5 -q "$SUMS")
 CAN=$(mktemp); printf 'ONLY=%s\n' "$CANARY" > "$CAN"
 echo "input $IMD5 ($(($(wc -l < "$INPUT") - 1)) rows)  runner $RMD5  tag $TAG  canary: $CANARY"
-for h in $ST $PR; do
-  scp -q "$RUNNER" $h:$T/apply_grouped_changes.rb; scp -q "$INPUT" $h:$T/$TAG.tsv
-  scp -q "$SUMS" $h:$T/$TAG.env; scp -q "$CAN" $h:$T/$TAG.canary.env
-done
-rm -f "$CAN"
 
 # The remote part: same text for both servers; the first argument picks the step.
 remote() { # host step
   ssh "$1" "bash -s -- $2 $TAG $IMD5 $RMD5 $SMD5" <<'REMOTE'
 set -eo pipefail
 STEP=$1; TAG=$2; IMD5=$3; RMD5=$4; SMD5=$5; T=/var/www/antcat-2/tmp; cd $T
-run() { docker exec -u antcat -w /app -e RAILS_ENV=production -e INPUT=/app/tmp/$TAG.tsv --env-file $T/$TAG.env "$@" antcat-app bundle exec rails runner tmp/apply_grouped_changes.rb 2>&1 | grep -v DEBUG | grep -E "held|error|groups|written|would_write|Wrote" | short; }
+run() { docker exec -u antcat -w /app -e RAILS_ENV=production -e INPUT=/app/tmp/$TAG.tsv --env-file $T/$TAG.env "$@" antcat-app bundle exec rails runner tmp/apply_grouped_changes.rb 2>&1 | grep -v DEBUG > $TAG.out
+  grep -E "held|error|groups|written|would_write|Wrote" $TAG.out | short
+  for u in $(sed -n 's|^Wrote /app/tmp/apply_grouped_changes_[a-z]*_\([0-9a-f-]*\)\.tsv$|\1|p' $TAG.out); do
+    ls apply_grouped_changes_*_$u.tsv deleted_taxon_*_$u.json type_name_*_$u.json 2>/dev/null >> $TAG.files || true
+  done; rm -f $TAG.out; }
+# The hold of this server; refuse if someone else holds it.
+hostvars() { case "$(hostname)" in antcat-staging) H=/root/antcat-staging-hold;; antcat-prod) H=/root/antcat-prod-hold;; *) echo "unknown host"; exit 1;; esac
+  W="AntCat chat: grouped write $TAG"; }
+hold() { hostvars
+  # one line per AntCat run (two tags may be in flight, as on 29 Nov); any other line is someone else's hold
+  if [ -e $H ] && grep -qv '^AntCat chat: grouped write ' $H; then echo "$(hostname) is held: $(grep -v '^AntCat chat: grouped write ' $H | head -1). Stopped."; exit 1; fi; }
+sethold() { hold; grep -qxF "$W" $H 2>/dev/null || echo "$W" >> $H; }
+dropold() { hostvars; grep -vxF "$W" $H > $H.new || true; if [ -s $H.new ]; then mv $H.new $H; else rm -f $H.new; rm -v $H; fi; }
 # a large set prints its first 30 written groups, then every held or error line and the totals (27 Nov 2026: 10,759 groups)
 short() { awk '/^  (written|would_write) /{n++; if (n<=30) print; else if (n==31) print "  ... (written groups after the first 30 not shown; totals below)"; next} {print}'; }
 verify() { printf '%s  %s\n' $RMD5 apply_grouped_changes.rb $IMD5 $TAG.tsv $SMD5 $TAG.env | md5sum -c; chmod 644 apply_grouped_changes.rb $TAG.tsv $TAG.env $TAG.canary.env; }
 case $STEP in
+  holdcheck) hold; echo "$(hostname): free or held by this tag" ;;
   staging)
-    test "$(hostname)" = antcat-staging
-    echo "AntCat chat: grouped write $TAG" > /root/antcat-staging-hold
+    test "$(hostname)" = antcat-staging; sethold
     verify; echo "-- staging check"; run -e MODE=check; echo "-- staging write"; run -e MODE=write ;;
   prodcheck)
-    test "$(hostname)" = antcat-prod
+    test "$(hostname)" = antcat-prod; sethold; echo "production hold set: $H"
     D=/var/backups/antcat-db/antcat-manual-pre-$TAG.sql.gz
     (umask 077 && docker exec antcat-db sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction antcat' 2>/dev/null | gzip > $D)
     gzip -t $D; ls -l $D
     verify; run -e MODE=check
-    F="$(ls -t apply_grouped_changes_check_*.tsv | head -1)"
+    F="$(grep '^apply_grouped_changes_check_' $TAG.files | tail -1)"
     cut -f1,2,3,6,7,8 "$F" | awk 'NR<=41' | cut -c1-170   # awk reads to the end: head would end the pipe early (SIGPIPE under pipefail stopped the run of 27 Nov)
     [ "$(wc -l < "$F")" -gt 41 ] && { echo "  ... $(($(wc -l < "$F") - 41)) more rows in $F; held rows:"; cut -f1,2,3,6,7,8,9 "$F" | grep -v '^would_write' | tail -n +2 | cut -c1-200; } || true ;;
-  canary)   test "$(hostname)" = antcat-prod; run -e MODE=write --env-file $T/$TAG.canary.env ;;
-  rest)     test "$(hostname)" = antcat-prod; run -e MODE=write ;;
-  logs)     tar czf ${TAG}_logs_$(hostname).tgz apply_grouped_changes_check_*.tsv apply_grouped_changes_write_*.tsv $(ls deleted_taxon_*.json type_name_*.json 2>/dev/null); md5sum ${TAG}_logs_$(hostname).tgz | cut -c1-32 ;;
+  canary)   test "$(hostname)" = antcat-prod; hold; run -e MODE=write --env-file $T/$TAG.canary.env ;;
+  rest)     test "$(hostname)" = antcat-prod; hold; run -e MODE=write ;;
+  logs)     test -s $TAG.files || { echo "no logs recorded for $TAG on $(hostname)" >&2; exit 1; }
+            tar czf ${TAG}_logs_$(hostname).tgz $TAG.files $(cat $TAG.files); md5sum ${TAG}_logs_$(hostname).tgz | cut -c1-32 ;;
   cleanup)
-    rm -v apply_grouped_changes.rb $TAG.tsv $TAG.env $TAG.canary.env ${TAG}_logs_$(hostname).tgz apply_grouped_changes_check_*.tsv apply_grouped_changes_write_*.tsv
-    rm -fv deleted_taxon_*.json type_name_*.json
-    if [ "$(hostname)" = antcat-staging ]; then rm -v /root/antcat-staging-hold; else ls; fi ;;
+    hostvars; rm -v $(cat $TAG.files) $TAG.files $TAG.tsv $TAG.env $TAG.canary.env ${TAG}_logs_$(hostname).tgz
+    ls $T/*.files 2>/dev/null | grep -q . || rm -v apply_grouped_changes.rb   # the runner stays while another tag still has logs here
+    dropold; ls ;;
 esac
 REMOTE
 }
+
+# Refuse if anyone else holds either server, then send the files.
+for h in $ST $PR; do remote $h holdcheck; done
+for h in $ST $PR; do
+  scp -q "$RUNNER" $h:$T/apply_grouped_changes.rb; scp -q "$INPUT" $h:$T/$TAG.tsv
+  scp -q "$SUMS" $h:$T/$TAG.env; scp -q "$CAN" $h:$T/$TAG.canary.env
+done
+rm -f "$CAN"
 
 # FROM=prod: staging was already checked and written by an earlier run of this TAG (its hold file stays set);
 # go straight to the production dump and dry run.

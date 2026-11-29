@@ -437,6 +437,15 @@ a multi year project"). The gates stay; the pasting goes.
   production dry run with every row, asks "yes" before the canary and "yes" again after Brian has looked at the page,
   writes the rest, copies the logs to the Mac with md5 compared, and cleans both servers by name. Anything but "yes"
   stops it. `SUMMARIES.env` is docker's env-file format (KEY=value, no quotes), so parentheses need no quoting.
+- **Holds and logs by run (29 Nov 2026).** Before sending anything the script checks both servers' hold files,
+  `/root/antcat-staging-hold` and `/root/antcat-prod-hold`, and stops if anyone else holds either (a line not
+  beginning "AntCat chat: grouped write"). Its staging step adds its line to the staging hold; its production dry
+  run adds its line to the production hold, which keeps the automatic deploy of antcat.org (AntCat PR #1636) off
+  while the write is in progress; each cleanup removes only its own line, and the file when it is empty. Every log a
+  step writes is recorded in `TAG.files` on that server, and the log and cleanup steps take only those files, so
+  several tags can be in flight (dry runs of two sets, then their writes). The script of 29 Nov removed logs by
+  pattern, so finishing set 4 A to C deleted set 4 D's staging logs. Mock test: `gender/test_run_grouped_write.sh`
+  (in `smoke.sh`).
 - **Read-only exports (25 Nov 2026):** `gender/run_readonly_export.sh RUNNER.rb TAG OUTDIR`, run once on Brian's Mac:
   sends the runner to antcat-prod, runs it in the app container as `antcat` with `OUT_PREFIX=/app/tmp/TAG`, brings the
   files it wrote to the Mac with md5 compared, removes them and the runner from the server. It refuses a runner that
