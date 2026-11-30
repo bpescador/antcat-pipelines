@@ -289,6 +289,13 @@ still propose differently is listed for Brian or the next cycle, never left sile
 
 ## 10. Deciding the held names (16 Nov 2026)
 
+**Keep every extraction (Brian, 30 Nov 2026).** Every intermediate file a decision rests on (extracted passages,
+locator output, proposals, decisions, held and unresolved lists) goes to a dated folder `~/antcat/snapshots/<what>-<date>/`
+on the Mac, with the script copy that made it, its inputs, a README (what, how made, rerun command) and
+`MANIFEST.sha256` (`shasum -a 256 * > MANIFEST.sha256`, checked with `shasum -a 256 -c`). Never only in the agent's
+workspace, which is reclaimed. The 16 Nov passages of step 1 were not kept and had to be regenerated (same 2,692 from
+20,266 located protonyms): `~/antcat/snapshots/stated-20261130/`.
+
 1. **What the author printed** comes first. `gender/extract_stated_grammar.py` reads, in the library, each
    species' own account (from its heading to the next name's heading) and takes the etymology paragraph and any
    explicit statement: noun in apposition, adjective, participle, arbitrary combination, a dedication. 16 Nov:
