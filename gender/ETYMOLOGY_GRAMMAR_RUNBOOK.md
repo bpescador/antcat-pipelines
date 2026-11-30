@@ -472,3 +472,21 @@ a multi year project"). The gates stay; the pasting goes.
 - First used 24 Nov 2026 15:25 for a 9-row set (a hand-written version, `run_set2.sh`): 1 min 26 s.
 - Still by block: read-only exports (one Mac command that sends, runs and fetches is the next thing to write).
 
+
+## 15. Etymology text from the originals (set 8b, 30 Nov 2026)
+
+- **Text:** the author's paragraph word for word, from the PDF text layer (pdftotext in reading order, not -layout,
+  so two columns come out column by column), anchored on the etymology heading and owned by the nearest species
+  heading before it. Scans: transcribe from a crop of the page image; OCR alone misreads. Check the owner for every
+  row the extractor cannot confirm: the paragraph found is often the genus etymology or the next species'.
+- **Keep the author's wording, errors included** (Brian, 30 Nov): no corrected Greek, no corrected attribution. What
+  the page prints decides; a publisher's text layer that encodes a character (Greek nu printed for upsilon) confirms it.
+- **AntCat tidies taxt on save** (`Taxt::Cleanup`): no space before a colon, one space after, spaces squished. The
+  runner's read-back then differs and holds the row. Build etymology_taxt (and every taxt column) in the stored form.
+- **Page:** the printed page, checked against the number on the page (offset of the page locator verified per
+  paper; two-page-spread scans read by half). A paragraph that runs onto the next page gets a range ("8-9"); the
+  page field stores it as text.
+- **Translation:** "From the <language>: ..." for every non-English text.
+- **A run cut off by a lost connection:** check read-only how many records carry the new values and whether a runner
+  is still running; then rerun the same command with `FROM=prod`. Written groups are held ("not the expected old
+  value"), never overwritten, so the rerun writes only the rest.
