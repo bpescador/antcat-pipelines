@@ -85,7 +85,9 @@ caffeinate -i ssh antcat 'docker exec -u antcat -w /app -e RAILS_ENV=production 
   | python3 pdfs/extract_streamed_pdfs.py ~/antcat/literature/incoming/DIR
 ```
 
-Then check every file's size against `stream.log`, set aside any marked INCOMPLETE (fetch them again), add the
+One command does all of the above and the size check (6 Dec 2026): `bash pdfs/run_pdf_fetch.sh IDS.txt TAG` on the Mac; the
+PDFs land in `~/antcat/literature/incoming/TAG`, and the two files are removed from the server's `tmp/` however it ends.
+By hand: check every file's size against `stream.log`, set aside any marked INCOMPLETE (fetch them again), add the
 folder with `build_library.py --pdf-dir`, and remove the two files from the server's `tmp/`.
 
 ## OCR of scanned pages
