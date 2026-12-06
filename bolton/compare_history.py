@@ -317,7 +317,17 @@ def main():
                           'present, other page': 'check the page', 'in free text': 'none (AntCat free text)',
                           'ngc citation unread': 'NGC citation to read'}[res]
                 acts[(l.kind, action)] += 1
-                rows.append(dict(kind=l.kind, result=res, action=action, genus=b['genus'], ngc_entry=f"{b['original_combination']} {b['author']}, {b['year']}",
+                lt = {(h['type'], h['object_protonym_id'], h['object_taxon_id']) for h in same_line}
+                lt = next(iter(lt)) if len(lt) == 1 else ('', '', '')         # the AntCat line a citation would join
+                # the same paper and page under another kind of the status block: a conflict, not an addition
+                block = {'StatusAsSpecies', 'SubspeciesOf', 'JuniorSynonymOf'}
+                els = [h for h in its if h['type'] in block and h['type'] not in types and c.author
+                       and ref_matches(c, R.get(h['reference_id']), rid) == 'exact' and nums(c.pages) & nums(h['pages'])] \
+                    if set(types) & block else []
+                rows.append(dict(kind=l.kind, result=res, action=action, line_type=lt[0],
+                                 elsewhere='; '.join(f"{h['type']} {other_name(h)}: {h['pages']}" for h in els), line_object_protonym_id=lt[1],
+                                 line_object_taxon_id=lt[2], protonym_year=R.get(p['reference_id'], {}).get('year', ''),
+                                 ref_year=R[rid]['year'] if rid else '', genus=b['genus'], ngc_entry=f"{b['original_combination']} {b['author']}, {b['year']}",
                                  protonym_id=p['id'], antcat_protonym=p['name'], target=l.target, citation=c.raw,
                                  ngc_pages=c.pages, ngc_note=c.note, ref_id=rid, ref=howres,
                                  ref_key=R[rid]['key'] if rid else '',
@@ -329,7 +339,8 @@ def main():
                                  ref_key=R.get(h['reference_id'], {}).get('key', ''), pages=h['pages'], item_id=h['id']))
 
     cols = ['kind', 'result', 'action', 'genus', 'ngc_entry', 'protonym_id', 'antcat_protonym', 'target', 'citation', 'ngc_pages',
-            'ngc_note', 'ref_id', 'ref', 'ref_key', 'antcat_has', 'ngc_line']
+            'ngc_note', 'ref_id', 'ref', 'ref_key', 'antcat_has', 'line_type', 'line_object_protonym_id',
+            'line_object_taxon_id', 'protonym_year', 'ref_year', 'elsewhere', 'ngc_line']
     with open(f'{a.out}/history_compare_all.tsv', 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=cols, delimiter='\t'); w.writeheader(); w.writerows(rows)
     with open(f'{a.out}/antcat_only.tsv', 'w', newline='', encoding='utf-8') as f:

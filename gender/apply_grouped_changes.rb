@@ -25,6 +25,14 @@
 #                     for Calyptites; not for automatic use.
 #   kind history_item_taxt record_id = history_items id; field taxt; old = the exact stored text; label = the name of
 #                     the item's protonym. Approved 22 Nov 2026 (Brian) for the Calyptites history item.
+#   kind history_item_add record_id = protonym id; field citation; old empty; label = the protonym's name;
+#                     new = "type=T;object_protonym_id=P;object_taxon_id=X;reference_id=R;ref_key=K;pages=N".
+#                     Adds one citation (a structured history item) to a line the protonym already has: held unless
+#                     the protonym has items of type T for that other name, none of them cites reference R, R exists
+#                     and its key is K, and T is in ADD_TYPES. The item takes rank, subtype and author-citation flag
+#                     from the line and goes after the line's last citation that is not newer (the page shows a
+#                     line's citations by date). Approved 6 Dec 2026 (Brian) for NGC citations AntCat lacks
+#                     (bolton/compare_history.py, bolton/history_write_set.py).
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -55,7 +63,12 @@ INPUT = ENV.fetch('INPUT', Rails.root.join('tmp', 'grouped_changes.tsv').to_s)
 ONLY = ENV['ONLY']&.split(',')&.map(&:strip)
 INPUT_COLUMNS = %w[group kind record_id label field old new].freeze
 KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_delete' => %w[status],
-                'type_name_taxon' => %w[taxon_id], 'history_item_taxt' => %w[taxt] }.freeze
+                'type_name_taxon' => %w[taxon_id], 'history_item_taxt' => %w[taxt],
+                'history_item_add' => %w[citation] }.freeze
+# Lines a citation may be added to (history_item_add): the kinds that are a list of citations for one statement.
+ADD_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn
+               UnavailableInfrasubspecificName DeclaredUnavailableInfrasubspecificName].freeze
+ADD_KEYS = %w[type object_protonym_id object_taxon_id reference_id ref_key pages].freeze
 # notes_taxt: the public protonym note, added 22 Nov 2026 (Brian) to replace the four "Not resolved" gender notes;
 # like the other fields, written only from an exact old value.
 PROTONYM_FIELDS = %w[gender_agreement_type part_of_speech_basis interpretation_status masculine_epithet
@@ -63,7 +76,8 @@ PROTONYM_FIELDS = %w[gender_agreement_type part_of_speech_basis interpretation_s
                      etymology_pages etymology_translation etymology_derivation notes_taxt].freeze
 SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TAXON_NAME_SUMMARY'],
             'protonym' => ENV['PROTONYM_SUMMARY'], 'taxon_delete' => ENV['TAXON_DELETE_SUMMARY'],
-            'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'] }.freeze
+            'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'],
+            'history_item_add' => ENV['HISTORY_ITEM_ADD_SUMMARY'] }.freeze
 SPECIES_GROUP_TYPES = %w[Species Subspecies Infrasubspecies].freeze
 HISTORICAL_STATUSES = [Status::OBSOLETE_COMBINATION, Status::UNAVAILABLE, Status::UNAVAILABLE_MISSPELLING].freeze
 
@@ -90,7 +104,16 @@ rows.each do |r|
   abort "Derivation with markup other than <i>: #{r['record_id']}" if r['field'] == 'etymology_derivation' &&
                                                                       r['new'].gsub(%r{</?i>}, '').match?(/[<>]/)
 end
-dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field']] }.select { |_, v| v.size > 1 }.keys
+rows.select { |r| r['kind'] == 'history_item_add' }.each do |r|
+  spec = r['new'].split(';', -1).to_h { |kv| kv.split('=', 2) }
+  abort "history_item_add #{r['record_id']}: new must give #{ADD_KEYS.join(', ')}" unless spec.keys == ADD_KEYS
+  abort "history_item_add #{r['record_id']}: old must be empty" unless r['old'].empty?
+  abort "history_item_add #{r['record_id']}: type #{spec['type']} not allowed" unless ADD_TYPES.include?(spec['type'])
+  abort "history_item_add #{r['record_id']}: no pages" if spec['pages'].to_s.strip.empty?
+end
+# several citations may be added to one protonym: those rows differ in `new`
+dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field'], r['kind'] == 'history_item_add' ? r['new'] : nil] }
+          .select { |_, v| v.size > 1 }.keys
 abort "Duplicate rows for #{dup.first.inspect}" if dup.any?
 groups = rows.group_by { |r| r['group'] }
 groups = groups.slice(*ONLY) if ONLY
@@ -209,6 +232,43 @@ groups.each do |group, grows|
         check_save!(hi, %w[taxt])
         raise Reject, "history item #{hi.id}: stored taxt differs" unless same?(hi.reload.taxt, r['new'])
         hi.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['history_item_taxt']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'history_item_add' }.group_by { |r| r['record_id'].to_i }.each do |pid, arows|
+        p = Protonym.find_by(id: pid) or raise Reject, "protonym #{pid} not found"
+        count_before = p.history_items.count
+        added = []
+        arows.each do |r|
+          raise Reject, "#{pid}: name differs (#{p.name.name} vs #{r['label']})" unless p.name.name == r['label']
+          spec = r['new'].split(';', -1).to_h { |kv| kv.split('=', 2) }
+          ref = Reference.find_by(id: spec['reference_id'].to_i) or raise Reject, "#{pid}: reference #{spec['reference_id']} not found"
+          unless ref.key_with_suffixed_year_cache == spec['ref_key']
+            raise Reject, "#{pid}: reference #{ref.id} is #{ref.key_with_suffixed_year_cache}, not #{spec['ref_key']}"
+          end
+          line = HistoryItem.where(protonym_id: pid, type: spec['type'],
+            object_protonym_id: blank_to_nil(spec['object_protonym_id']),
+            object_taxon_id: blank_to_nil(spec['object_taxon_id'])).order(:position).to_a
+          raise Reject, "#{pid}: no #{spec['type']} line for that name" if line.empty?
+          raise Reject, "#{pid}: the #{spec['type']} line already cites reference #{ref.id}" if line.any? { |h| h.reference_id == ref.id }
+          not_newer = line.select { |h| h.reference && h.reference.year <= ref.year }.last
+          position = not_newer ? not_newer.position + 1 : line.first.position
+          model = line.last
+          hi = HistoryItem.create!(protonym_id: pid, type: spec['type'], rank: model.rank, subtype: model.subtype,
+            force_author_citation: model.force_author_citation, object_protonym_id: model.object_protonym_id,
+            object_taxon_id: model.object_taxon_id, reference_id: ref.id, pages: spec['pages'])
+          PaperTrail.request(enabled: false) { hi.insert_at(position) }
+          hi.reload
+          unless hi.position == position && hi.reference_id == ref.id && same?(hi.pages, spec['pages']) && hi.taxt.blank?
+            raise Reject, "#{pid}: the stored item differs from the input (position #{hi.position}, pages #{hi.pages.inspect})"
+          end
+          hi.create_activity(Activity::CREATE, bot, edit_summary: SUMMARY['history_item_add']).update_columns(automated_edit: true)
+          added << "item #{hi.id} #{spec['type']} #{ref.key_with_suffixed_year_cache}: #{hi.pages} at #{position}"
+        end
+        positions = HistoryItem.where(protonym_id: pid).pluck(:position)
+        unless positions.size == count_before + arows.size && positions.uniq.size == positions.size
+          raise Reject, "#{pid}: positions not unique after the insert, or the item count is not #{count_before + arows.size}"
+        end
+        details[pid] = added.join('; ')
       end
 
       grows.select { |r| r['kind'] == 'taxon_delete' }.each do |r|

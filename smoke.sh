@@ -59,6 +59,8 @@ PY
 grep -q 'have different protonyms' gender/apply_grouped_changes.rb && grep -q 'not a valid species-group taxon' gender/apply_grouped_changes.rb \
   && grep -q 'no recorded forms, ending not' gender/apply_grouped_changes.rb \
   || { echo "TRIPWIRE: apply_grouped_changes.rb safeguards missing"; fail=1; }
+grep -q "already cites reference" gender/apply_grouped_changes.rb && grep -q "no #{spec\['type'\]} line for that name" gender/apply_grouped_changes.rb \
+  || { echo "TRIPWIRE: apply_grouped_changes.rb history_item_add safeguards missing (existing line, no duplicate citation)"; fail=1; }
 # part of speech (2026-11-12): TW's three-form rule ported; the genus-gender check catches calvus
 PYTHONPATH=gender python3 - <<'PY' 2>/dev/null || { echo "TRIPWIRE: gender/propose_part_of_speech.py rules regressed"; fail=1; }
 from propose_part_of_speech import predict_three_forms as F, classify as C
