@@ -3,12 +3,14 @@
 # Run on the server inside the app container:
 #   docker exec -w /app -e RAILS_ENV=production antcat-app bundle exec rails runner export_protonyms.rb
 # Output (host): /var/www/antcat-2/tmp/protonyms_species_typeinfo.jsonl
+# Or, one command from the Mac: bash run_readonly_export.sh export_protonyms.rb typeinfo_YYYYMMDD OUTDIR
 # Read-only: this script only SELECTs. No writes to the database.
 
 require 'json'
 
 SPECIES_GROUP = %w[SpeciesName SubspeciesName InfrasubspeciesName].freeze
-OUT = Rails.root.join('tmp', 'protonyms_species_typeinfo.jsonl')
+# OUT_PREFIX (set by gender/run_readonly_export.sh) names the file "<prefix>_protonyms_species_typeinfo.jsonl".
+OUT = ENV['OUT_PREFIX'] ? "#{ENV['OUT_PREFIX']}_protonyms_species_typeinfo.jsonl" : Rails.root.join('tmp', 'protonyms_species_typeinfo.jsonl')
 FileUtils.mkdir_p(File.dirname(OUT))
 
 # robustly pull "author" + "year" from the authorship's reference, trying a few method names
