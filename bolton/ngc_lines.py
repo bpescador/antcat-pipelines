@@ -31,7 +31,10 @@ RULES = [
     ('combination_error',    r'\[Combination in (?P<t>[^:]+):'),
     ('combination_in',       r'Combination(?: \(provisional\))? in (?P<t>[^:]+):'),
     ('subspecies_of',        r'(?:Currently )?Subspecies of (?P<t>[^:]+):'),
-    ('junior_synonym_of',    r'(?:Junior synonym|Synonym|Nomen oblitum, synonym|Provisional junior synonym) of (?P<t>[^:]+):'),
+    ('junior_synonym_of',    r'(?:Junior synonym|Provisional junior synonym) of (?P<t>[^:]+):'),
+    # "Synonym of X": authors treated X as the senior name although this name has priority; AntCat records it as
+    # "Senior synonym of X" with a note, so it is compared against both directions
+    ('synonym_of',           r'(?:Synonym|Nomen oblitum, synonym) of (?P<t>[^:]+):'),
     ('senior_synonym_of',    r'Senior synony[mn] of (?P<t>[^:]+):'),
     ('unavailable_infrasub', r'(?:As|Declared as) unavailable \(infrasubspecific\) name\s*:'),
     ('misspelling',          r'\[Misspelled as (?P<t>.+?) by '),
@@ -49,10 +52,14 @@ RULES = [
 RULES = [(k, re.compile(rx, re.I if k in ('combination_in', 'unidentifiable', 'subspecies_of') else 0)) for k, rx in RULES]
 KINDS = ['header'] + [k for k, _ in RULES] + ['forms', 'see_under', 'nomen_nudum', 'other']
 # kinds whose text after the label is a list of citations
-CITED = {'status_as_species', 'combination_in', 'subspecies_of', 'junior_synonym_of', 'senior_synonym_of',
+CITED = {'status_as_species', 'combination_in', 'subspecies_of', 'junior_synonym_of', 'senior_synonym_of', 'synonym_of',
          'unavailable_infrasub', 'unidentifiable', 'forms', 'material_referred', 'misspelling'}
 
 CITE = re.compile(r"^\s*(?:by\s+)?(?P<a>(?:(?:von|van|de|del|da|di|du|le|la|den|der)\s+)*[A-ZÀ-ÞŁŠŽČĐ][^\d:;]*?),?\s+(?:in\s+[^\d;]*?\s)?(?P<y>1[6789]\d\d|20\d\d)(?P<s>[a-z]?)\s*:?\s*(?P<p>[^(;\[]*)(?P<n>.*)$")
+
+
+# a form-description line names castes in brackets: "(w.)", "(q.m.)", "(ergatoid q.)", "(l.)", "(k.)"
+CASTES = re.compile(r'\((?:[^()]*\b)?(?:w|q|m|s|l|k|eq|em|ew|gyne|gynandromorph|ergatoid|larva|pupa|karyotype)\b\.?[^()]*\)')
 
 
 def fold(s):
@@ -99,6 +106,8 @@ def lines(block_text):
         if i == 0:
             out.append(Line('header', '', [], t)); continue
         kind, target, rest = classify(t)
+        if kind == 'forms' and not CASTES.search(t) and out and out[-1].kind in CITED and out[-1].kind != 'forms':
+            kind, target = out[-1].kind, out[-1].target      # a citation list that Bolton continued in a new paragraph
         if kind == 'unidentifiable' and ':' in rest:      # "Unidentifiable taxon; incertae sedis in X: Author, year: page"
             m = re.search(r':\s+(?=(?:[a-z]+ )*[A-ZÀ-Þ][^:]*\b(?:1[6789]|20)\d\d)', rest)
             rest = rest[m.end():] if m else rest
