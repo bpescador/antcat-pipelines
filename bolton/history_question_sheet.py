@@ -16,7 +16,7 @@ Each row shows the NGC's line as printed and every AntCat line of the same kinds
 answer without opening the catalogue: NGC right, AntCat right, Both (two statements, both valid), Unsure.
 """
 import argparse, csv, json, os, re
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 
 csv.field_size_limit(10**9)
 LABEL = {'StatusAsSpecies': 'Status as species', 'SubspeciesOf': 'Subspecies of', 'JuniorSynonymOf': 'Junior synonym of',
@@ -46,6 +46,7 @@ def main():
     ap.add_argument('--kinds', default='conflict,other_name')
     ap.add_argument('--per-day', type=int, default=15)
     ap.add_argument('--minutes', type=float, default=9)
+    ap.add_argument('--evidence', default='', help="bolton/evidence_from_library.py output: what the cited papers' text says")
     ap.add_argument('--skip', type=int, default=0, help='statements already sent in earlier sheets')
     ap.add_argument('--take', type=int, default=0, help='statements in this sheet (0 = all the rest)')
     a = ap.parse_args()
@@ -71,6 +72,11 @@ def main():
                     f"{re.sub(r'</?i>', '', R.get(h['reference_id'], {}).get('key', '?'))}: {h['pages']}")
         return '\n'.join(f"{LABEL.get(t, t)}{' ' + o if o else ''}: {'; '.join(c)}." for (t, o), c in g.items()) or '(none)'
 
+    # what the cited papers say, per statement: {(protonym, kind, target): [(verdict, citation, snippet)]}
+    EV = defaultdict(list)
+    if a.evidence:
+        for e in csv.DictReader(open(a.evidence, encoding='utf-8'), delimiter='\t'):
+            EV[(e['protonym_id'], e['kind'], e['ngc_target'])].append((e['verdict'], e['citation'], e['snippet']))
     want = set(a.kinds.split(','))
     rows = csv.DictReader(open(a.compare, encoding='utf-8'), delimiter='\t')
     lines = OrderedDict()
@@ -88,7 +94,6 @@ def main():
         if r['elsewhere'] and r['elsewhere'] not in e['has']: e['has'].append(r['elsewhere'])
     # A line whose citations AntCat gives (same paper and page) under ONE other name is a "different name" question.
     # A stray shared page (one page listing several synonyms) is not: that line is simply not in AntCat.
-    from collections import Counter
     for k, e in list(lines.items()):
         if e['q'] != 'line':
             continue
@@ -99,19 +104,40 @@ def main():
         else:
             e['q'] = 'new_line'
     lines = OrderedDict(((e['q'],) + k[1:], e) for k, e in lines.items() if e['q'] in want)
-    out = []
+    out, settled = [], []
     for (q, pid, kind, target), e in lines.items():
+        ev = EV.get((pid, kind, target), [])
+        vc = Counter(v for v, _, _ in ev)
+        read = sum(n for v, n in vc.items() if v != 'not in library')
+        paper = ('not checked' if not ev else 'cited papers not in the library' if not read else
+                 '; '.join(f"{v}: {n}" for v, n in vc.most_common() if v != 'not in library') + f" (of {len(ev)} citations, {read} read)")
+        snip = next((f"{c}: {s_}" for v, c, s_ in ev if s_), '')
+        # settled by the papers: every paper read has AntCat's name and none has the NGC's -> an NGC slip, no question
+        from difflib import SequenceMatcher
+        last = lambda n: re.sub(r'[^a-z]', '', (re.sub(r'\([^)]*\)$', '', n or '').replace(',', ' ').split() or [''])[-1].lower()) \
+            if kind != 'combination_in' else re.sub(r'[^a-z]', '', (n or '').lower())[-12:]
+        alike = SequenceMatcher(None, last(target), last(e.get('one_name', ''))).ratio() >= 0.8
+        if q == 'other_name' and alike and vc.get("paper has AntCat's name only", 0) >= 1 \
+                and not vc.get("paper has the NGC's name only") and not vc.get('paper has both'):
+            settled.append(dict(protonym_id=pid, antcat_protonym=e['antcat_protonym'], kind=kind, ngc_name=target,
+                                antcat_name=e.get('one_name', ''), papers=paper, passage=snip, ngc_line=e['ngc_line']))
+            continue
         say = {'conflict': f"The NGC cites {'; '.join(e['cites'])} under this status. AntCat cites the same paper and page as: {'; '.join(e['has'])}.",
                'other_name': f"The NGC gives this statement for \"{target}\" ({len(e['cites'])} citations). AntCat has the same papers and pages for \"{e.get('one_name', '')}\" and no line for \"{target}\". Same name under two spellings, or two names?",
                'new_line': f"AntCat has no such line. NGC citations: {'; '.join(e['cites'][:8])}{' ...' if len(e['cites']) > 8 else ''}."}[q]
         out.append(dict(ref=e['antcat_protonym'], pid=pid, q={'conflict': 'Different status', 'other_name': 'Different name', 'new_line': 'Line not in AntCat'}[q],
                         genus=e['genus'], ngc_entry=e['ngc_entry'], ngc_line=e['ngc_line'], antcat=antcat_lines(pid, SHOW[kind]),
-                        question=say, url=f'https://antcat.org/protonyms/{pid}', n=len(e['cites'])))
+                        question=say, paper=paper + ('\n' + snip if snip else ''), url=f'https://antcat.org/protonyms/{pid}', n=len(e['cites'])))
+    if a.evidence:
+        with open(f'{a.out}/settled_by_the_papers.tsv', 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, fieldnames=['protonym_id', 'antcat_protonym', 'kind', 'ngc_name', 'antcat_name', 'papers', 'passage', 'ngc_line'], delimiter='\t')
+            w.writeheader(); w.writerows(settled)
+        print(f"settled by the cited papers (AntCat's name in the paper, the NGC's not): {len(settled)} statements")
     order = {'Different status': 0, 'Different name': 1, 'Line not in AntCat': 2}
     out.sort(key=lambda r: (order[r['q']], r['genus'], r['ref']))
     total = len(out)
     out = out[a.skip:a.skip + a.take] if a.take else out[a.skip:]
-    cols = ['ref', 'pid', 'q', 'genus', 'ngc_entry', 'ngc_line', 'antcat', 'question', 'url', 'n']
+    cols = ['ref', 'pid', 'q', 'genus', 'ngc_entry', 'ngc_line', 'antcat', 'question', 'paper', 'url', 'n']
     days = [out[i:i + a.per_day] for i in range(0, len(out), a.per_day)]
     spec = {'title': a.title,
             'link_note': 'The first column links to the AntCat protonym.',
@@ -134,7 +160,8 @@ def main():
                                        "different names (often only a spelling slip in the NGC: answer AntCat right). Line not in "
                                        "AntCat: the NGC has a statement AntCat lacks; is it right, and should AntCat add it?"],
                                  columns=[['ref', 'AntCat protonym', 30], ['q', 'Kind of difference', 14], ['ngc_entry', 'NGC entry', 30],
-                                          ['ngc_line', 'NGC line', 50], ['antcat', 'AntCat lines', 60], ['question', 'The difference', 46]],
+                                          ['ngc_line', 'NGC line', 50], ['antcat', 'AntCat lines', 60], ['question', 'The difference', 40],
+                                          ['paper', 'What the cited papers say (scanned text, may miss words)', 50]],
                                  inputs=[['Answer', 13, ['NGC right', 'AntCat right', 'Both', 'Unsure']], ['Note (what is right, with the source)', 40, None]],
                                  link='url'))
     json.dump(spec, open(f'{a.out}/week.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
