@@ -94,7 +94,7 @@ def main():
             continue
         top = Counter(e['names']).most_common(1)
         n = len(e['cites'])
-        if top and top[0][1] >= 2 and top[0][1] >= 0.6 * n:
+        if top and top[0][1] >= 0.6 * n and (top[0][1] >= 2 or n == 1):
             e['q'], e['one_name'] = 'other_name', top[0][0]
         else:
             e['q'] = 'new_line'
