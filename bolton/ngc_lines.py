@@ -27,7 +27,7 @@ RULES = [
     ('type',                 r'Type-(?:material|localit(?:y|ies)|depositor(?:y|ies))\b'),
     ('distribution',         r'(?:Distribution\b|Current subspecies\b|(?:' + REGIONS + r'):)'),
     ('note',                 r'\[Notes?\b'),
-    ('status_as_species',    r'Status as species\s*:'),
+    ('status_as_species',    r'Status as\s+species\s*:'),
     ('combination_error',    r'\[Combination in (?P<t>[^:]+):'),
     ('combination_in',       r'Combination(?: \(provisional\))? in (?P<t>[^:]+):'),
     ('subspecies_of',        r'(?:Currently )?Subspecies of (?P<t>[^:]+):'),
@@ -40,7 +40,7 @@ RULES = [
     ('misspelling',          r'\[Misspelled as (?P<t>.+?) by '),
     ('first_available_use',  r'\[First available use of '),
     ('also_described',       r'\[Also (?:described|cited|noted) as '),
-    ('material_referred',    r'Material (?:referred to (?P<t>.+?) by |of the (?:unavailable|nomen nudum)[^:]*? referred here)'),
+    ('material_referred',    r'Material (?:referred to (?P<t>.+?) by |of .{1,120}? referred here)'),
     ('unnecessary_replacement', r'\[?Unnecessary (?:\(second\) )?replacement name for '),
     ('replacement_name_for', r'\[?(?:Unavailable (?:\(infrasubspecific\) )?)?[Rr]eplacement name (?:\([^)]*\) )?for '),
     ('replacement_name',     r'Replacement name\s*:'),
@@ -83,6 +83,7 @@ def cites(text):
 
 
 def classify(text):
+    text = re.sub(r'[ \u00a0]{2,}', ' ', text)
     for kind, rx in RULES:
         m = rx.match(text)
         if m:
@@ -131,4 +132,8 @@ if __name__ == '__main__':
     assert L[3].cites[1] == Cite('França, Fernandes, et al.', '2024', '133', '(redescription)',
                                  'França, Fernandes, et al. 2024: 133 (redescription)'), L[3].cites[1]
     assert L[6].target == 'Odontomachus' and L[7].target == 'haematodes'
+    # a double space in a label, and "Material of X referred here", are their own kinds, not a continuation
+    M = lines("x. A x B, 1900: 1 (w.) Y.\nSubspecies of a: Forel, 1912: 1.\nStatus as  species: Kempf, 1972a: 7.\n"
+              "Material of ferganensis referred here by Emery, 1925b: 101.")
+    assert [l.kind for l in M] == ['header', 'subspecies_of', 'status_as_species', 'material_referred'], [l.kind for l in M]
     print('ngc_lines selftest ok')

@@ -98,7 +98,7 @@ def same_epithet(a, b):
     a, b = (az(x).replace('w', 'v').replace('j', 'i').replace('y', 'i') for x in (a, b))
     if stems(a) & stems(b):
         return True
-    return len(a) >= 7 and len(b) >= 7 and a[:3] == b[:3] and _edit1(a, b)
+    return len(a) >= 7 and len(b) >= 7 and a[:1] == b[:1] and _edit1(a, b)
 
 
 def ngc_epithet(target):
@@ -110,7 +110,7 @@ def ngc_epithet(target):
 
 
 TAXT_KIND = {'status_as_species': r'Status as species', 'subspecies_of': r'(Currently )?[Ss]ubspecies of',
-             'junior_synonym_of': r'(Junior synonym|Synonym) of', 'senior_synonym_of': r'Senior synonym of',
+             'junior_synonym_of': r'(Junior synonym|Synonym)\b', 'senior_synonym_of': r'Senior synonym\b',
              'synonym_of': r'(Senior synonym|Junior synonym|Synonym|\[Note)',
              'combination_in': r'\[?[Cc]ombination ', 'forms': r'\{ref \d+\}', 'unavailable_infrasub': r'.{0,40}unavailable',
              'misspelling': r'\[?(Misspelled|.{0,60}incorrect)', 'material_referred': r'.{0,30}[Mm]aterial',
@@ -187,6 +187,15 @@ def main():
             else:
                 amb += 1
     paired_p = {p['id'] for _, p in pairs}
+    # the AntCat protonyms of the NGC entries of a genus, by epithet: an NGC line names its other name by epithet
+    # only ("Senior synonym of mccooki"), and AntCat may spell that name differently (maccooki)
+    in_genus = defaultdict(list)
+    for b, p in pairs:
+        in_genus[b['genus']].append((b['epithet'], p['id']))
+
+    def target_protonyms(b, target):
+        t = ngc_epithet(target)
+        return {pid for ep, pid in in_genus.get(b['genus'], []) if t and same_epithet(t, ep)}
 
     def ref_matches(c, r, rid=None):
         """how NGC citation c names AntCat reference r: 'exact' (the resolved reference, or author, year and letter),
@@ -289,23 +298,37 @@ def main():
             types, how = KMAP[l.kind]
             same_kind = [h for h in its if h['type'] in types]
             same_line = [h for h in same_kind if same_target(how, l.target, h)]
-            free = {m for h in taxts if re.match(TAXT_KIND[l.kind], h['taxt']) for m in re.findall(r'\{ref (\d+)\}', h['taxt'])}
+            if not same_line and how == 'epithet':        # second pass: the other name by its NGC entry's protonym
+                tp = target_protonyms(b, l.target)
+                same_line = [h for h in same_kind if h['object_protonym_id'] in tp]
+            free_lines = [h for h in taxts if re.match(TAXT_KIND[l.kind], h['taxt'])]
+            free = {m for h in free_lines for m in re.findall(r'\{ref (\d+)\}', h['taxt'])}
             for c in l.cites:
                 rid, howres = resolve(c) if c.author else ('', '')
                 if not c.author:
                     res, hit = 'ngc citation unread', None
                 else:
                     hit, m = find(c, rid, same_line)
-                    if hit:
-                        res = 'present' if (not nums(c.pages) or nums(c.pages) & nums(hit['pages'])) else 'present, other page'
+                    if hit and (not nums(c.pages) or nums(c.pages) & nums(hit['pages'])):
+                        res = 'present'
+                    elif hit and rid and hit['reference_id'] != rid:
+                        # same authors and year, no page in common, and the NGC's own key names another AntCat
+                        # reference: two papers of one year, and AntCat cites the other one here
+                        res, hit = 'citation missing', None
+                    elif hit:
+                        res = 'present, other page'
+                    elif any(ref_matches(c, R.get(x), rid) == 'exact' for x in free):
+                        res = 'in free text'
+                    elif free_lines and not same_line and l.kind != 'forms':
+                        res = 'in free text'              # AntCat has the line as free text: not comparable yet
+                    elif same_line:
+                        res = 'citation missing'          # the line exists; the paper may be cited for other names too
                     else:
-                        hit, m = find(c, rid, [h for h in same_kind if h not in same_line])
-                        if hit and m == 'exact':
+                        hit, m = find(c, rid, same_kind)
+                        if hit and m == 'exact' and nums(c.pages) & nums(hit['pages']):
                             res = 'under another name'
-                        elif any(ref_matches(c, R.get(x), rid) == 'exact' for x in free):
-                            res, hit = 'in free text', None
                         else:
-                            res, hit = ('citation missing' if same_line else 'line missing'), None
+                            res, hit = 'line missing', None
                 if hit:
                     cited.add(hit['id'])
                 summ[(l.kind, res)] += 1
