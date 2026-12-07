@@ -20,6 +20,7 @@ recovered on 2026-11-03.
 | `refresh_typestatus_sheet.py` | new: brings the reviewer's type-status sheet up to date with a new run, keeping his answers | 2026-11-08 |
 | `typestatus_week.py` | new: builds his week (day CSVs + week.json for `bolton/review_week.py`) | 2026-11-08 |
 | `typestatus_corrections.py` | new: reviewed and rule-confirmed corrections, split by AntWeb source (TaxonWorks, upload group 76, other) | 2026-11-11 |
+| `linker_sample.py` | new: a reviewer's sample of the linker's clean rows, across the kinds of change (day CSV + week.json) | 2026-12-07 |
 | `june2026/` | one-off steps (validation checklist, coverage counts), verbatim, June paths | turns 37, 40, 48, 50 |
 
 **How the files were rebuilt.** Every `create_file`, `str_replace` and patch script in the chat
@@ -103,6 +104,34 @@ The 8,675 primary-type additions break down as:
 | misplacements / rank / AntWeb name fixes | 158 / 205 / 431 |
 
 June's "438 add a depository line" was mostly the NGC-label fault: those records already name a depository.
+
+## 7 Dec 2026: the seven drafting faults of the first sample are fixed
+
+Bradley's review of the first 30-row sample (week 3, returned 11 Nov) found seven faults in
+`build_inserts.py`. All seven are fixed, each with a selftest case, and the 30 rows were rerun: the 13
+rows the linker now calls clean read as he asked.
+
+| fault | now |
+|---|---|
+| 1. "specimen" with several codes | "specimens" / "depositories" follow the count |
+| 2. lectotype records | AntWeb's lectotype is `CODE (lectotype)` in the primary field; its syntypes go in the secondary field; a syntype in the lectotype's own depository is flagged (it may be the lectotype) |
+| 3. another depository | added to the line, as the code AntCat's type fields use most (`--crosswalk`, [Also] notes); for a holotype it is a conflict and flagged |
+| 4. non-type castes | a specimen whose caste AntCat's material lacks is not added; listed in `linker_excluded_codes.csv` |
+| 5. full blocks | never clean: the publication's material is needed |
+| 6. newer registrations | `BMNHP24369` replaces "BMNH In.24369"; flagged for a look |
+| 7. replacement names | the code goes on the protonym the name replaces (`replaces_protonym_ids` in the flags export, new 7 Dec); without it the row is held as before |
+
+`primary_adds.csv` now has `primary_new` and `secondary_new` (each field whole, as it will read),
+`review_flags` and `clean`. **Only `clean = yes` rows may be written in bulk.** A code AntCat already has
+(another spelling, or in type notes) is no longer drafted at all.
+
+Run with all three options:
+`python3 antweb_types/build_inserts.py P.jsonl AW.tsv OUT/type_link_queue.csv OUT/ --flags=protonym_flags.jsonl --institutions=institutions.jsonl --crosswalk=antcat__depository_crosswalk_20261023.csv`
+(both the protonym file and the AntWeb dump may be .gz).
+
+On the 6 Dec AntCat export and the 8 Nov AntWeb dump (a test run, not a result: the flags file was
+8 Nov's and has no `replaces_protonym_ids`): 8,476 protonyms, 5,315 clean, 102 held, 270 codes left out
+for caste. Before any use, rerun on a fresh AntWeb dump and same-day AntCat exports.
 
 ## Decisions settled with Brian in June (do not regress; `selftest.py` checks them)
 

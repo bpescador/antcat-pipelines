@@ -21,7 +21,17 @@ Added 2026-11-03 (build_inserts.py --flags / --institutions, Bradley's conventio
   - primary and secondary text come in separate columns, one per AntCat field
 Added 2026-11-08:
   - an NGC-style "Type-depository:" counts as a depository (no second depository line)
-  - a code AntCat already has, written another way ("USNM# 609605"), is flagged in present_check
+  - a code AntCat already has, written another way ("USNM# 609605"), is not added again
+Added 2026-12-07 (the seven drafting faults of Bradley's first linker sample, week 3):
+  1. "specimens" / "depositories" when a line holds more than one
+  2. a lectotype record: AntWeb's lectotype is "CODE (lectotype)" in the primary field; its syntypes
+     go in the secondary field; a syntype in the lectotype's own depository is flagged
+  3. a specimen in another depository adds that depository, as the AntCat code (crosswalk);
+     for a holotype another depository is a conflict
+  4. a caste AntCat's material does not have is not added (linker_excluded_codes.csv)
+  5. a full block is never clean
+  6. a newer registration replaces the code AntCat has ("BMNH In.24369" -> BMNHP24369), flagged
+  7. a replacement name's specimen goes on the protonym it replaces
 """
 import csv, json, os, subprocess, sys, tempfile
 
@@ -60,16 +70,42 @@ PROTONYMS = [
          primary_type_taxt='Type-material: holotype minor worker. Type-locality: Malaysia. Type-depository: BMNH.'),
     dict(protonym_id=17, name='Pseudomyrmex saxulum', author='LaPolla, J.S.', year=2015,
          primary_type_taxt='Primary type depository: USNM. Primary type specimen: USNM# 609605.'),
+    # 2026-12-07, the seven faults
+    dict(protonym_id=20, name='Monomorium plurale', author='Arnold, G.', year=1944,
+         primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: South Africa. Primary type depository: MHNG. Primary type specimen: CASENT0900100.'),
+    dict(protonym_id=21, name='Pheidole cornuta', author='Forel, A.', year=1899,
+         primary_type_taxt='Primary type material: lectotype major worker (by designation of {ref 1}: 738). Primary type locality: lectotype Panama. Primary type depository: MHNG.',
+         secondary_type_taxt='Secondary type material: 1 paralectotype minor worker. Secondary type locality: same as for lectotype. Secondary type depository: MHNG.'),
+    dict(protonym_id=22, name='Leptogenys insulana', author='Forel, A.', year=1907,
+         primary_type_taxt='Primary type material: lectotype worker (by designation of {ref 2}: 129). Primary type locality: lectotype Comoros. Primary type depository: MNHU.'),
+    dict(protonym_id=23, name='Leptogenys dubitata', author='Forel, A.', year=1908,
+         primary_type_taxt='Primary type material: lectotype worker (by designation of {ref 2}: 130). Primary type locality: lectotype Comoros. Primary type depository: MNHU.'),
+    dict(protonym_id=24, name='Camponotus marginalis', author='Emery, C.', year=1895,
+         primary_type_taxt='Primary type material: syntype major and minor workers, syntype queens (numbers not stated). Primary type locality: South Africa. Primary type depository: MSNG. Primary type specimens: CASENT0900120, CASENT0900121.'),
+    dict(protonym_id=25, name='Mystrium unicum', author='Bihn, J.H.', year=2007,
+         primary_type_taxt='Primary type material: holotype worker. Primary type locality: Indonesia. Primary type depository: MZBJ.'),
+    dict(protonym_id=26, name='Aenictus masculus', author='Forel, A.', year=1913,
+         primary_type_taxt='Primary type material: syntype males (number not stated). Primary type locality: Indonesia. Primary type depository: MHNG.'),
+    dict(protonym_id=27, name='Taphopone lapidea', author='Dlussky, G.M.', year=2012, fossil=True,
+         primary_type_taxt='Primary type specimen: BMNH In.24369.'),
+    dict(protonym_id=28, name='Formica rufa var. substituta', author='Emery, C.', year=1925, primary_type_taxt=''),
+    dict(protonym_id=29, name='Formica rufa var. prior', author='Ruzsky, M.', year=1905,
+         primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Russia. Primary type depository: MHNG.'),
 ]
 FLAGS = [dict(protonym_id=12, name_type='SpeciesName', nomen_nudum=False, replacement_name=True,
               replacement_name_taxt=False, taxon_statuses=['valid']),
          dict(protonym_id=13, name_type='SpeciesName', nomen_nudum=True, replacement_name=False,
-              replacement_name_taxt=False, taxon_statuses=['unavailable'])]
+              replacement_name_taxt=False, taxon_statuses=['unavailable']),
+         dict(protonym_id=28, name_type='SubspeciesName', nomen_nudum=False, replacement_name=True,
+              replacement_name_taxt=True, taxon_statuses=['valid'], replaces_protonym_ids=[29])]
+CROSSWALK = [('BMNH', 'NHMUK', 'same'), ('MNHU', 'ZMHB', 'same')]
 INSTITUTIONS = [dict(abbreviation=a, name=n) for a, n in [
     ('AMNH', 'American Museum of Natural History'), ('MCZC', 'Museum of Comparative Zoology'),
     ('BMNH', 'Natural History Museum, London'), ('IZAS', 'Institute of Zoology, Beijing'),
     ('INBio', '[Also INBC] Instituto Nacional de Biodiversidad, Costa Rica'),
-    ('SMNK', 'Staatliches Museum fuer Naturkunde, Karlsruhe')]]
+    ('SMNK', 'Staatliches Museum fuer Naturkunde, Karlsruhe'), ('MHNG', 'Geneve'), ('MSNG', 'Genova'),
+    ('MNHU', 'Berlin'), ('SAMC', 'Cape Town'), ('MZBJ', 'Bogor'), ('CASC', 'San Francisco'), ('USNM', 'Washington'),
+    ('NHMW', 'Wien')]]
 AW_COLS = ['code', 'type_status', 'genus', 'species', 'subspecies', 'ownedby', 'country',
            'localityname', 'caste', 'life_stage']
 AW_ROWS = [
@@ -94,6 +130,18 @@ AW_ROWS = [
     ['casent0900015', 'holotype of Lasius stutt Smith, 1952', 'Lasius', 'stutt', '', 'SMNS Stuttgart', 'Germany', 'X', 'worker', ''],
     ['casent0900016', 'holotype of Acanthomyrmex careo Moffett, 1986', 'Acanthomyrmex', 'careo', '', 'NHMUK', 'Malaysia', 'X', 'minor worker', ''],
     ['usnm609605', 'holotype of Pseudomyrmex saxulum LaPolla, 2015', 'Pseudomyrmex', 'saxulum', '', 'USNM', 'USA', 'X', 'worker', ''],
+    ['casent0900101', 'syntype of Monomorium plurale Arnold, 1944', 'Monomorium', 'plurale', '', 'MHNG', 'South Africa', 'X', 'worker', '1 worker'],
+    ['casent0900110', 'Lecotype of Pheidole cornuta', 'Pheidole', 'cornuta', '', 'MHNG', 'Panama', 'X', 'worker', 'major worker'],
+    ['casent0900111', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'NHMUK', 'Panama', 'X', 'worker', '1 worker'],
+    ['casent0900112', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'MSNG', 'Panama', 'X', 'worker', '1 major worker'],
+    ['casent0900113', 'syntype of Leptogenys insulana Forel, 1907', 'Leptogenys', 'insulana', '', 'NHMW', 'Comoros', 'X', 'worker', '1 worker'],
+    ['focol0900114', 'syntype of Leptogenys dubitata Forel, 1908', 'Leptogenys', 'dubitata', '', 'ZMHB', 'Comoros', 'X', 'worker', '1 worker'],
+    ['sam-ent-011905', 'type', 'Camponotus', 'marginalis', '', 'SAMC', 'South Africa', 'X', '', ''],
+    ['casent0900125', 'holotype of Mystrium unicum Bihn, 2007', 'Mystrium', 'unicum', '', 'SMNK', 'Indonesia', 'X', 'worker', '1 worker'],
+    ['casent0900126', 'syntype of Aenictus masculus Forel, 1913', 'Aenictus', 'masculus', '', 'MHNG', 'Indonesia', 'X', 'male', '1 male'],
+    ['focol0900127', 'syntype of Aenictus masculus Forel, 1913', 'Aenictus', 'masculus', '', 'ZMHB', 'Indonesia', 'X', 'worker', '1 worker'],
+    ['bmnhp24369', 'holotype', 'Taphopone', 'lapidea', '', 'BMNH', 'UK', 'X', 'queen', '1aQ'],
+    ['antweb0900128', 'syntype of Formica rufa substituta Emery, 1925', 'Formica', 'substituta', '', 'MHNG', 'Russia', 'X', 'worker', '1 worker'],
 ]
 
 fails = []
@@ -126,12 +174,16 @@ def main():
             for x in FLAGS: f.write(json.dumps(x) + '\n')
         with open(ij, 'w') as f:
             for x in INSTITUTIONS: f.write(json.dumps(x) + '\n')
+        cw = os.path.join(d, 'crosswalk.csv')
+        with open(cw, 'w', newline='') as f:
+            w = csv.writer(f); w.writerow(['code_a', 'code_b', 'relation', 'source', 'note']); w.writerows([list(x) + ['', ''] for x in CROSSWALK])
         r3 = run(os.path.join(HERE, 'build_inserts.py'), pj, aw, os.path.join(d, 'type_link_queue.csv'), d2,
-                 f'--flags={fj}', f'--institutions={ij}')
+                 f'--flags={fj}', f'--institutions={ij}', f'--crosswalk={cw}')
         check(r3.returncode == 0, f'build_inserts.py with options failed: {r3.stderr[-400:]}')
         if fails: return
         adds2 = {r['protonym_id']: r for r in rd('primary_adds.csv', d2)}
         held2 = {r['protonym_id']: r for r in rd('primary_adds_held.csv', d2)}
+        excl2 = {r['code']: r for r in rd('linker_excluded_codes.csv', d2)}
 
     check(tier.get('amnh-bu014') == 'already_linked', 'spaced code AMNH Bu-014 not matched to amnh-bu014')
     check(('casent0825255', 'rank') in mm and ('casent0825256', 'rank') in mm, 'mivory holotype/paratype swap not flagged as rank')
@@ -140,34 +192,59 @@ def main():
     check(fx.get('casent0900007') == 'current_combination', 'Syscia tolteca not flagged as current_combination')
     check(('casent0005483', 'misplacement') in mm, 'alapa holotype under dolabra not flagged as misplacement')
     check(tier.get('casent0999999') == 'nomatch', 'unknown protonym not nomatch')
-    check(set(adds) == {'8', '9', '10', '11', '12', '13', '14', '15', '16', '17'}, f'primary_adds protonyms {sorted(adds)} != 8 to 17 (June mode holds nothing)')
+    old = {'8', '9', '10', '11', '12', '13', '14', '15', '16'}
+    check(old <= set(adds) and '17' not in adds, f'primary_adds protonyms {sorted(adds)}: 8 to 16 expected, 17 (code already in AntCat) must not be added again')
     check(not june_held_file, 'June mode wrote a held file')
     a = adds.get('8', {})
     check(a.get('case') == 'full_block' and a.get('needs_locality', '').startswith('yes'), 'bare holotype not a full_block needing locality')
-    check('Primary type specimen: AMNH-BUFB80.' in a.get('add_text', ''), 'full block lacks the bare uppercase code AMNH-BUFB80')
-    check('Secondary type specimens: AMNH-BUFB81.' in a.get('add_text', ''), 'full block lacks the secondary block from the AntWeb paratype')
-    check('locality' not in a.get('add_text', '').lower() and 'kachin' not in a.get('add_text', '').lower(),
-          'an AntWeb-derived locality was written into add_text')
-    check(adds.get('9', {}).get('material_flag') == 'AntWeb syntype vs AntCat material holotype', 'syntype-vs-holotype material conflict not flagged')
-    check(adds.get('9', {}).get('case') == 'specimen_addline', 'pennsylvanica not specimen_addline (link must still be added)')
-    check(adds.get('10', {}).get('add_text') == 'append to existing Primary type specimen line: , CASENT0900193', 'moloch append text wrong')
-    check(adds.get('11', {}).get('add_text') == 'add lines: Primary type depository: IZAS. Primary type specimen: CASENT0900011.', 'nyos add_depository text wrong')
+    check(a.get('primary_new', '').endswith('Primary type specimen: AMNH-BUFB80.'), 'full block lacks the bare uppercase code AMNH-BUFB80')
+    check(a.get('secondary_new', '').endswith('Secondary type specimen: AMNH-BUFB81.'), 'full block lacks the secondary block from the AntWeb paratype')
+    check('locality' not in (a.get('primary_new', '') + a.get('secondary_new', '')).lower() and 'kachin' not in (a.get('primary_new', '') + a.get('secondary_new', '')).lower(),
+          'an AntWeb-derived locality was written')
+    check(a.get('clean') == '' and 'full block' in a.get('review_flags', ''), 'fault 5: a full block must never be clean')
+    check(adds.get('9', {}).get('material_flag') == 'AntWeb syntype vs AntCat material holotype', f"syntype-vs-holotype material conflict not flagged: {adds.get('9', {}).get('material_flag')}")
+    check(adds.get('9', {}).get('primary_new', '').endswith('Primary type depository: MCZC. Primary type specimen: CASENT0911221.'), 'pennsylvanica: the link must still be drafted')
+    check(adds.get('9', {}).get('clean') == '', 'a material conflict is not clean')
+    check(adds.get('10', {}).get('primary_new', '').endswith('Primary type specimens: CASENT0900001, CASENT0900193 (lectotype).'), f"moloch append text wrong: {adds.get('10', {}).get('primary_new')}")
+    check('more than one specimen for a lectotype' in adds.get('10', {}).get('review_flags', ''), 'two codes for one lectotype not flagged')
+    check(adds.get('11', {}).get('primary_new') == 'Primary type material: holotype worker. Primary type locality: China. Primary type depository: IZAS. Primary type specimen: CASENT0900011.', f"nyos add_depository text wrong: {adds.get('11', {}).get('primary_new')}")
     check(adds.get('16', {}).get('case') == 'specimen_addline', 'NGC-style "Type-depository:" not seen: a second depository line would be added')
-    check(adds.get('17', {}).get('present_check') == 'already in AntCat, written "USNM# 609605"', f"USNM# 609605 not seen as present: {adds.get('17', {}).get('present_check')}")
-    check(all(adds[k].get('present_check', '') == '' for k in adds if k != '17'), 'present_check set on a code AntCat does not have')
-    # 2026-11-03 options
-    check(set(adds2) == {'8', '9', '10', '11', '14', '15', '16', '17'}, f'with --flags, primary_adds protonyms {sorted(adds2)} != 8 to 11, 14 to 17')
-    check(held2.get('12', {}).get('hold_reason') == 'replacement name', 'replacement name not held')
+    check('relabel first' in adds.get('16', {}).get('review_flags', '') and adds.get('16', {}).get('primary_new') == '', 'NGC-style labels must be relabelled before anything is drafted')
+    # options
+    check('12' not in adds2 and '13' not in adds2 and '17' not in adds2, 'held or present rows offered for entry')
+    check(held2.get('12', {}).get('hold_reason') == 'replacement name', 'replacement name (replaced protonym unknown) not held')
     check(held2.get('13', {}).get('hold_reason') == 'nomen nudum; unavailable name', f"nomen nudum hold reason: {held2.get('13', {}).get('hold_reason')}")
     check(adds2.get('14', {}).get('depository_check') == 'AntWeb INBC = AntCat INBio ([Also] note)', 'INBC alias not resolved to INBio')
-    check(adds2.get('15', {}).get('depository_check') == 'not an AntCat code: SMNS Stuttgart', 'non-code ownedby not flagged')
+    check(adds2.get('14', {}).get('clean') == 'yes', f"INBC = INBio must not be a depository conflict: {adds2.get('14', {}).get('review_flags')}")
+    check(adds2.get('15', {}).get('depository_check') == 'not an AntCat code: SMNS Stuttgart' and adds2.get('15', {}).get('clean') == '', 'non-code ownedby not flagged')
     check(all(adds2[k]['depository_check'] == '' for k in ('8', '9', '10', '11')), 'a valid AntCat code was flagged')
     a2 = adds2.get('8', {})
-    check(a2.get('primary_add', '').endswith('Primary type specimen: AMNH-BUFB80.') and 'Secondary' not in a2.get('primary_add', ''),
-          'primary_add holds more than the primary block')
-    check(a2.get('secondary_add') == 'Secondary type material: paratype queens (number not stated). Secondary type depository: AMNH. Secondary type specimens: AMNH-BUFB81.',
-          'secondary_add wrong')
-    check(a2.get('add_text') == adds.get('8', {}).get('add_text'), 'add_text changed by the options')
+    check(a2.get('primary_new', '').endswith('Primary type specimen: AMNH-BUFB80.') and 'Secondary' not in a2.get('primary_new', ''),
+          'primary_new holds more than the primary block')
+    check(a2.get('secondary_new') == 'Secondary type material: paratype queens (number not stated). Secondary type depository: AMNH. Secondary type specimen: AMNH-BUFB81.',
+          f"secondary_new wrong: {a2.get('secondary_new')}")
+    # the seven faults (2026-12-07)
+    g = lambda k, c: adds2.get(k, {}).get(c, '')
+    check(g('20', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimens: CASENT0900100, CASENT0900101.') and g('20', 'clean') == 'yes',
+          f"fault 1 (specimens): {g('20', 'primary_new')} | {g('20', 'review_flags')}")
+    check(g('21', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimen: CASENT0900110 (lectotype).'), f"fault 2 (lectotype in primary): {g('21', 'primary_new')}")
+    check(g('21', 'secondary_new').endswith('Secondary type depositories: MHNG, BMNH, MSNG. Secondary type specimens: CASENT0900111, CASENT0900112.'),
+          f"faults 2 and 3 (syntypes of a lectotype record go secondary, with their depositories as AntCat codes): {g('21', 'secondary_new')}")
+    check("AntCat's secondary material counts 1" in g('21', 'review_flags'), f"more paralectotypes than AntCat counts not flagged: {g('21', 'review_flags')}")
+    check(g('22', 'primary_new') == '' and g('22', 'secondary_new') == 'Secondary type depository: NHMW. Secondary type specimen: CASENT0900113.' and g('22', 'clean') == 'yes',
+          f"fault 2 (empty secondary field): {g('22', 'secondary_new')} | {g('22', 'review_flags')}")
+    check("may be the lectotype" in g('23', 'review_flags'), f"a syntype in the lectotype's depository (ZMHB = MNHU) not flagged: {g('23', 'review_flags')}")
+    check(g('24', 'primary_new').endswith('Primary type depositories: MSNG, SAMC. Primary type specimens: CASENT0900120, CASENT0900121, SAM-ENT-011905.') and g('24', 'clean') == 'yes',
+          f"fault 3 (depository added): {g('24', 'primary_new')} | {g('24', 'review_flags')}")
+    check('depository differs for a single specimen' in g('25', 'review_flags'), f"holotype in another depository not flagged: {g('25', 'review_flags')}")
+    check(g('26', 'primary_new').endswith('Primary type specimen: CASENT0900126.') and 'FOCOL0900127' not in g('26', 'primary_new') and g('26', 'clean') == 'yes',
+          f"fault 4 (caste): {g('26', 'primary_new')} | {g('26', 'review_flags')}")
+    check('caste worker' in excl2.get('FOCOL0900127', {}).get('reason', ''), 'fault 4: the worker of a male-only species is not in linker_excluded_codes.csv')
+    check(g('27', 'primary_new') == 'Primary type depository: BMNH. Primary type specimen: BMNHP24369.' and 'replaces' in g('27', 'review_flags'),
+          f"fault 6 (newer registration replaces): {g('27', 'primary_new')} | {g('27', 'review_flags')}")
+    check('28' not in adds2 and '28' not in held2, 'fault 7: the replacement name still has a row')
+    check(g('29', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimen: ANTWEB0900128.') and 'moved from replacement name' in g('29', 'review_flags'),
+          f"fault 7 (code on the replaced name): {g('29', 'primary_new')} | {g('29', 'review_flags')}")
 
 
 if __name__ == '__main__':
