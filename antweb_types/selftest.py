@@ -89,6 +89,9 @@ PROTONYMS = [
          primary_type_taxt='Primary type material: syntype males (number not stated). Primary type locality: Indonesia. Primary type depository: MHNG.'),
     dict(protonym_id=27, name='Taphopone lapidea', author='Dlussky, G.M.', year=2012, fossil=True,
          primary_type_taxt='Primary type specimen: BMNH In.24369.'),
+    dict(protonym_id=30, name='Crematogaster insularis', author='Andre, E.', year=1887,
+         primary_type_taxt='Primary type material: lectotype worker (by designation of {ref 3}: 15). Primary type locality: lectotype Madagascar. Primary type depository: MNHU. Primary type specimen: CASENT0900130 (lectotype).',
+         secondary_type_taxt='Secondary type material: 1 paralectotype queen, 1 paralectotype male. Secondary type locality: same as for lectotype. Secondary type depository: MNHU.'),
     dict(protonym_id=28, name='Formica rufa var. substituta', author='Emery, C.', year=1925, primary_type_taxt=''),
     dict(protonym_id=29, name='Formica rufa var. prior', author='Ruzsky, M.', year=1905,
          primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Russia. Primary type depository: MHNG.'),
@@ -142,6 +145,7 @@ AW_ROWS = [
     ['casent0900126', 'syntype of Aenictus masculus Forel, 1913', 'Aenictus', 'masculus', '', 'MHNG', 'Indonesia', 'X', 'male', '1 male'],
     ['focol0900127', 'syntype of Aenictus masculus Forel, 1913', 'Aenictus', 'masculus', '', 'ZMHB', 'Indonesia', 'X', 'worker', '1 worker'],
     ['bmnhp24369', 'holotype', 'Taphopone', 'lapidea', '', 'BMNH', 'UK', 'X', 'queen', '1aQ'],
+    ['casent0900131', 'syntype of Crematogaster insularis Andre, 1887', 'Crematogaster', 'insularis', '', 'NHMW', 'Madagascar', 'X', 'worker', '1 worker'],
     ['antweb0900128', 'syntype of Formica rufa substituta Emery, 1925', 'Formica', 'substituta', '', 'MHNG', 'Russia', 'X', 'worker', '1 worker'],
 ]
 
@@ -234,7 +238,8 @@ def main():
     check("AntCat's secondary material counts 1" in g('21', 'review_flags'), f"more paralectotypes than AntCat counts not flagged: {g('21', 'review_flags')}")
     check('CASENT0900111 is a major worker' in g('21', 'review_flags') and 'CASENT0900112 is a' not in g('21', 'review_flags'),
           f"a major worker where AntCat names only minor paralectotypes: {g('21', 'review_flags')}")
-    check(g('22', 'primary_new') == '' and g('22', 'secondary_new') == 'Secondary type depository: NHMW. Secondary type specimen: CASENT0900113.' and g('22', 'clean') == 'yes',
+    check(g('22', 'primary_new') == '' and g('22', 'secondary_new') == 'Secondary type depository: NHMW. Secondary type specimen: CASENT0900113.'
+          and 'secondary field is empty' in g('22', 'review_flags') and g('22', 'clean') == '',
           f"fault 2 (empty secondary field): {g('22', 'secondary_new')} | {g('22', 'review_flags')}")
     check("may be the lectotype" in g('23', 'review_flags'), f"a syntype in the lectotype's depository (ZMHB = MNHU) not flagged: {g('23', 'review_flags')}")
     check(g('24', 'primary_new').endswith('Primary type depositories: MSNG, SAMC. Primary type specimens: CASENT0900120, CASENT0900121, SAM-ENT-011905.') and g('24', 'clean') == 'yes',
@@ -245,6 +250,8 @@ def main():
     check('caste worker' in excl2.get('FOCOL0900127', {}).get('reason', ''), 'fault 4: the worker of a male-only species is not in linker_excluded_codes.csv')
     check(g('27', 'primary_new') == 'Primary type depository: BMNH. Primary type specimen: BMNHP24369.' and 'replaces' in g('27', 'review_flags'),
           f"fault 6 (newer registration replaces): {g('27', 'primary_new')} | {g('27', 'review_flags')}")
+    check('CASENT0900131 is a worker, AntCat\'s secondary material has only male, queen' in g('30', 'review_flags') and g('30', 'clean') == '',
+          f"a worker paralectotype where AntCat's secondary material has only a queen and a male: {g('30', 'review_flags')}")
     check('28' not in adds2 and '28' not in held2, 'fault 7: the replacement name still has a row')
     check(g('29', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimen: ANTWEB0900128.') and 'moved from replacement name' in g('29', 'review_flags'),
           f"fault 7 (code on the replaced name): {g('29', 'primary_new')} | {g('29', 'review_flags')}")

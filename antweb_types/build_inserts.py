@@ -487,8 +487,12 @@ for pid in list(autoP):
                     excluded.append(dict(protonym_id=pid, protonym=name, code=s['code'].upper(), antweb_type_status=s['ts'],
                                          reason=f"caste {sc}: AntCat's material has only {', '.join(sorted(pcast | scast))}"))
                     continue
+                if sc and scast and sc not in scast:
+                    flags.append(f"{s['code'].upper()} is a {sc}, AntCat's secondary material has only {', '.join(sorted(scast))}")
                 keep.append(s)
             to_secondary = keep
+            if to_secondary and not sec:
+                flags.append("secondary field is empty: its material and locality come from the designation")
             deps_add = []
             for s in to_secondary:
                 if not s['dep']:
@@ -562,6 +566,8 @@ def flag_kind(fl):
     fl = re.sub(r"^AntWeb gives no depository.*", "AntWeb gives no depository for a specimen", fl)
     fl = re.sub(r"^\S+ is a (major|minor).*", "a major or minor worker AntCat's material does not name", fl)
     fl = re.sub(r"^moved from replacement name.*", "moved from a replacement name to the name it replaces", fl)
+    fl = re.sub(r"^\S+ is a (worker|queen|male), AntCat's secondary.*", "a caste AntCat's secondary material does not name", fl)
+    fl = re.sub(r"^secondary field is empty.*", "secondary field is empty (material from the designation)", fl)
     fl = re.sub(r"^AntCat's \w+ depository line has a code.*", "AntCat's depository line has a code that is not an institution", fl)
     return re.sub(r'[:(].*', '', fl).strip()
 for d in rows:
