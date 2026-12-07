@@ -22,6 +22,7 @@ Added 2026-11-03 (build_inserts.py --flags / --institutions, Bradley's conventio
 Added 2026-11-08:
   - an NGC-style "Type-depository:" counts as a depository (no second depository line)
   - a code AntCat already has, written another way ("USNM# 609605"), is not added again
+Added 2026-12-07 (also: a major worker where AntCat's material names only minors is flagged)
 Added 2026-12-07 (the seven drafting faults of Bradley's first linker sample, week 3):
   1. "specimens" / "depositories" when a line holds more than one
   2. a lectotype record: AntWeb's lectotype is "CODE (lectotype)" in the primary field; its syntypes
@@ -132,8 +133,8 @@ AW_ROWS = [
     ['usnm609605', 'holotype of Pseudomyrmex saxulum LaPolla, 2015', 'Pseudomyrmex', 'saxulum', '', 'USNM', 'USA', 'X', 'worker', ''],
     ['casent0900101', 'syntype of Monomorium plurale Arnold, 1944', 'Monomorium', 'plurale', '', 'MHNG', 'South Africa', 'X', 'worker', '1 worker'],
     ['casent0900110', 'Lecotype of Pheidole cornuta', 'Pheidole', 'cornuta', '', 'MHNG', 'Panama', 'X', 'worker', 'major worker'],
-    ['casent0900111', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'NHMUK', 'Panama', 'X', 'worker', '1 worker'],
-    ['casent0900112', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'MSNG', 'Panama', 'X', 'worker', '1 major worker'],
+    ['casent0900111', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'NHMUK', 'Panama', 'X', 'worker', '1 major worker'],
+    ['casent0900112', 'syntype of Pheidole cornuta Forel, 1899', 'Pheidole', 'cornuta', '', 'MSNG', 'Panama', 'X', 'worker', '1 minor worker'],
     ['casent0900113', 'syntype of Leptogenys insulana Forel, 1907', 'Leptogenys', 'insulana', '', 'NHMW', 'Comoros', 'X', 'worker', '1 worker'],
     ['focol0900114', 'syntype of Leptogenys dubitata Forel, 1908', 'Leptogenys', 'dubitata', '', 'ZMHB', 'Comoros', 'X', 'worker', '1 worker'],
     ['sam-ent-011905', 'type', 'Camponotus', 'marginalis', '', 'SAMC', 'South Africa', 'X', '', ''],
@@ -231,6 +232,8 @@ def main():
     check(g('21', 'secondary_new').endswith('Secondary type depositories: MHNG, BMNH, MSNG. Secondary type specimens: CASENT0900111, CASENT0900112.'),
           f"faults 2 and 3 (syntypes of a lectotype record go secondary, with their depositories as AntCat codes): {g('21', 'secondary_new')}")
     check("AntCat's secondary material counts 1" in g('21', 'review_flags'), f"more paralectotypes than AntCat counts not flagged: {g('21', 'review_flags')}")
+    check('CASENT0900111 is a major worker' in g('21', 'review_flags') and 'CASENT0900112 is a' not in g('21', 'review_flags'),
+          f"a major worker where AntCat names only minor paralectotypes: {g('21', 'review_flags')}")
     check(g('22', 'primary_new') == '' and g('22', 'secondary_new') == 'Secondary type depository: NHMW. Secondary type specimen: CASENT0900113.' and g('22', 'clean') == 'yes',
           f"fault 2 (empty secondary field): {g('22', 'secondary_new')} | {g('22', 'review_flags')}")
     check("may be the lectotype" in g('23', 'review_flags'), f"a syntype in the lectotype's depository (ZMHB = MNHU) not flagged: {g('23', 'review_flags')}")

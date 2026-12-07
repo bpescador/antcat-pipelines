@@ -203,6 +203,16 @@ def castes_in_material(t):
     s = re.sub(r'\bfemales?\b', ' queen ', m.group(1).lower())   # "female" holds "male"
     return {c for w, c in CASTE_WORDS if re.search(r'\b' + w, s)}
 
+def subcastes_in_material(t):
+    """'major' / 'minor' named for workers in a field's material line (empty when neither is)."""
+    m = re.search(r'material:(.*?)(?:\.\s+(?:Primary|Secondary|Type|Paratype)[ -]|$)', t or '', re.I | re.S)
+    if not m: return set()
+    return {w for w in ('major', 'minor') if re.search(r'\b' + w + r'\b', m.group(1).lower())}
+
+def spec_subcaste(s):
+    l = (s.get('life') or '').lower()
+    return {w for w in ('major', 'minor') if re.search(r'\b' + w + r'\b', l)}
+
 def spec_caste(s):
     c = (s.get('caste') or '').strip().lower()
     return c if c in ('worker', 'queen', 'male') else ''
@@ -499,6 +509,12 @@ for pid in list(autoP):
                     flags.append(f"AntCat's secondary material counts {stated}, with these codes the field lists {have + len(to_secondary)} specimens")
         if not to_primary and not to_secondary: continue
     for dprob in dict.fromkeys(dep_problems): flags.append(dprob)
+    for s in to_primary + to_secondary:          # 7 Dec: a major where AntCat's material has only minors, or the reverse
+        mat = cur if s in to_primary else (sec or cur)
+        want = subcastes_in_material(mat) or subcastes_in_material(cur)
+        got = spec_subcaste(s)
+        if want and got and not (got & want):
+            flags.append(f"{s['code'].upper()} is a {'/'.join(sorted(got))} worker, AntCat's material names only {'/'.join(sorted(want))} workers")
 
     added = to_primary + to_secondary
     pcodes = ', '.join(s['code'].upper() for s in added)
@@ -544,6 +560,7 @@ def flag_kind(fl):
     fl = re.sub(r"^AntCat's secondary material counts.*", "more secondary specimens than AntCat's material counts", fl)
     fl = re.sub(r"^AntCat's depository line names no collection.*", "AntCat's depository line names no collection", fl)
     fl = re.sub(r"^AntWeb gives no depository.*", "AntWeb gives no depository for a specimen", fl)
+    fl = re.sub(r"^\S+ is a (major|minor).*", "a major or minor worker AntCat's material does not name", fl)
     fl = re.sub(r"^AntCat's \w+ depository line has a code.*", "AntCat's depository line has a code that is not an institution", fl)
     return re.sub(r'[:(].*', '', fl).strip()
 for d in rows:
