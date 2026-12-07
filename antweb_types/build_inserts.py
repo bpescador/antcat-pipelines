@@ -561,6 +561,7 @@ def flag_kind(fl):
     fl = re.sub(r"^AntCat's depository line names no collection.*", "AntCat's depository line names no collection", fl)
     fl = re.sub(r"^AntWeb gives no depository.*", "AntWeb gives no depository for a specimen", fl)
     fl = re.sub(r"^\S+ is a (major|minor).*", "a major or minor worker AntCat's material does not name", fl)
+    fl = re.sub(r"^moved from replacement name.*", "moved from a replacement name to the name it replaces", fl)
     fl = re.sub(r"^AntCat's \w+ depository line has a code.*", "AntCat's depository line has a code that is not an institution", fl)
     return re.sub(r'[:(].*', '', fl).strip()
 for d in rows:
