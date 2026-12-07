@@ -12,18 +12,19 @@
 #   bash run_pdf_fetch.sh IDS.txt TAG
 #     IDS.txt  AntCat reference ids, separated by spaces, commas or new lines
 #     TAG      short name, letters, digits and _ ; the PDFs land in ~/antcat/literature/incoming/TAG
+#   PDF_OUT=DIR in the environment puts them in DIR instead (run_pdf_fetch_all.sh uses it for its parts).
 # Needs beside this script: stream_reference_pdfs.rb and extract_streamed_pdfs.py (same folder, any suffix after
 # the name, as copied with their commit). Afterwards the folder is added to the library with build_library.py.
 set -euo pipefail
 test "$(uname)" = Darwin || { echo "Run this on the Mac."; exit 1; }
-[ $# -eq 2 ] || { sed -n 2,16p "$0"; exit 1; }
+[ $# -eq 2 ] || { sed -n 2,17p "$0"; exit 1; }
 IDS=$1; TAG=$2
 case "$TAG" in *[!A-Za-z0-9_]*|"") echo "TAG: letters, digits and _ only"; exit 1;; esac
 test -s "$IDS" || { echo "missing or empty: $IDS"; exit 1; }
 if grep -q '[^0-9[:space:],]' "$IDS"; then echo "$IDS must hold reference ids only"; exit 1; fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 RB=$(ls "$HERE"/stream_reference_pdfs*.rb | tail -1); EX=$(ls "$HERE"/extract_streamed_pdfs*.py | tail -1)
-PR=antcat; T=/var/www/antcat-2/tmp; OUT=~/antcat/literature/incoming/$TAG; LOG=$OUT/stream_$TAG.log
+PR=antcat; T=/var/www/antcat-2/tmp; OUT=${PDF_OUT:-$HOME/antcat/literature/incoming/$TAG}; LOG=$OUT/stream_$TAG.log
 RMD5=$(md5 -q "$RB"); IMD5=$(md5 -q "$IDS"); N=$(tr ',' ' ' < "$IDS" | wc -w | tr -d ' ')
 mkdir -p "$OUT"
 echo "runner $(basename "$RB") $RMD5; ids $N from $(basename "$IDS") $IMD5; into $OUT"
