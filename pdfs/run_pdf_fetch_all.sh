@@ -10,12 +10,14 @@
 #     IDS.txt   AntCat reference ids (spaces, commas or new lines)
 #     TAG       short name, letters, digits and _ ; PDFs land in ~/antcat/literature/incoming/TAG
 #     PER_PART  ids per part (default 250)
+#   MAX_MINUTES=60 in the environment: no new part is started after that many minutes (a slow line, a test hour);
+#   the same command later goes on where it stopped.
 # Each part is one run of run_pdf_fetch.sh (read only on the server; its two temp files are removed each time).
 # A part that fails is tried 3 times, then the run stops; run the same command again to go on.
 # At the end: TAG_not_fetched.tsv (no document / link only / S3 error) beside the PDFs.
 set -euo pipefail
 test "$(uname)" = Darwin || { echo "Run this on the Mac."; exit 1; }
-[ $# -ge 2 ] || { sed -n 2,16p "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n 2,18p "$0"; exit 1; }
 IDS=$1; TAG=$2; PER=${3:-250}
 case "$TAG" in *[!A-Za-z0-9_]*|"") echo "TAG: letters, digits and _ only"; exit 1;; esac
 test -s "$IDS" || { echo "missing or empty: $IDS"; exit 1; }
@@ -27,10 +29,13 @@ if ! ls "$PARTS"/part_* >/dev/null 2>&1; then
   tr ', \t' '\n\n\n' < "$IDS" | grep -E '^[0-9]+$' | split -l "$PER" -a 3 - "$PARTS/part_"
 fi
 total=$(ls "$PARTS"/part_* | grep -vc '\.done$' || true)
-n=0
+n=0; START=$(date +%s)
 for part in $(ls "$PARTS"/part_* | grep -v '\.done$'); do
   n=$((n + 1)); sfx=${part##*part_}
   if [ -f "$part.done" ]; then echo "part $n of $total ($sfx): done before"; continue; fi
+  if [ -n "${MAX_MINUTES:-}" ] && [ $(( ($(date +%s) - START) / 60 )) -ge "$MAX_MINUTES" ]; then
+    echo "===== TIME UP after $MAX_MINUTES min: $((n - 1)) of $total parts done, $(ls "$OUT" | grep -ci '\.pdf$') PDFs, $(du -sh "$OUT" | cut -f1). Run the same command again to go on."; exit 0
+  fi
   ok=0
   for try in 1 2 3; do
     echo "===== part $n of $total ($sfx), try $try, $(date '+%H:%M:%S')"
