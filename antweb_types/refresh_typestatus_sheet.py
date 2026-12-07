@@ -65,7 +65,7 @@ def lines(path):
 
 
 A = {}
-_r = csv.reader(lines(AW), delimiter='\t'); H = {h: i for i, h in enumerate(next(_r))}
+_r = csv.reader(lines(AW), delimiter='\t', quoting=csv.QUOTE_NONE); H = {h: i for i, h in enumerate(next(_r))}
 G = lambda row, k: row[H[k]] if (k in H and len(row) > H[k]) else ''
 for row in _r:
     if G(row, 'type_status'):

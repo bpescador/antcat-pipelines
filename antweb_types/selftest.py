@@ -159,7 +159,11 @@ def main():
         with open(pj, 'w') as f:
             for p in PROTONYMS: f.write(json.dumps(p) + '\n')
         with open(aw, 'w', newline='') as f:
-            w = csv.writer(f, delimiter='\t'); w.writerow(AW_COLS); w.writerows(AW_ROWS)
+            w = csv.writer(f, delimiter='\t'); w.writerow(AW_COLS); w.writerows(AW_ROWS[:3])
+            # 2026-12-07: the AntWeb dump is tab-separated with NO quoting; a field that begins with a quote mark
+            # ('"Matialis Expedition" day 10') made csv's default reader swallow the rows after it (5,880 on 7 Dec)
+            f.write('\t'.join(['casent0777777', '"Canice (loc not found', 'Nothingus', 'x', '', 'CASC', 'Peru', 'X', 'worker', '']) + '\n')
+            w.writerows(AW_ROWS[3:])
         run = lambda *a: subprocess.run([sys.executable, *a], capture_output=True, text=True)
         r1 = run(os.path.join(HERE, 'reconcile_types.py'), pj, aw, d)
         check(r1.returncode == 0, f'reconcile_types.py failed: {r1.stderr[-400:]}')
@@ -197,6 +201,8 @@ def main():
     check(fx.get('casent0900007') == 'current_combination', 'Syscia tolteca not flagged as current_combination')
     check(('casent0005483', 'misplacement') in mm, 'alapa holotype under dolabra not flagged as misplacement')
     check(tier.get('casent0999999') == 'nomatch', 'unknown protonym not nomatch')
+    check(tier.get('casent0005639') is not None and tier.get('usnm609605') is not None,
+          'rows after a field that begins with a quote mark were swallowed (read the dump with quoting=csv.QUOTE_NONE)')
     old = {'8', '9', '10', '11', '12', '13', '14', '15', '16'}
     check(old <= set(adds) and '17' not in adds, f'primary_adds protonyms {sorted(adds)}: 8 to 16 expected, 17 (code already in AntCat) must not be added again')
     check(not june_held_file, 'June mode wrote a held file')

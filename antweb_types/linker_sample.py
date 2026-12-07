@@ -73,7 +73,7 @@ def main():
         else open(a.antweb, encoding='utf-8', errors='replace', newline='')
     aw = {}
     with op as f:
-        r = csv.reader(f, delimiter='\t'); H = {h: i for i, h in enumerate(next(r))}
+        r = csv.reader(f, delimiter='\t', quoting=csv.QUOTE_NONE); H = {h: i for i, h in enumerate(next(r))}
         G = lambda row, k: row[H[k]] if (k in H and len(row) > H[k]) else ''
         for row in r:
             if G(row, 'type_status'): aw[G(row, 'code').upper()] = (G(row, 'type_status'), G(row, 'life_stage') or G(row, 'caste'), G(row, 'ownedby'))

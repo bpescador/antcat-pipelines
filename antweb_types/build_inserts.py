@@ -352,7 +352,7 @@ for line in opener(PROT, encoding='utf-8'):
 
 awf = {}
 with opener(AW, newline='', encoding='utf-8', errors='replace') as f:
-    r = csv.reader(f, delimiter='\t'); hdr = next(r); H = {h: i for i, h in enumerate(hdr)}
+    r = csv.reader(f, delimiter='\t', quoting=csv.QUOTE_NONE); hdr = next(r); H = {h: i for i, h in enumerate(hdr)}
     G = lambda row, k: row[H[k]] if (k in H and len(row) > H[k]) else ''
     for row in r:
         if not G(row, 'type_status'): continue

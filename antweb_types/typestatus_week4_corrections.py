@@ -64,7 +64,7 @@ def main():
             p = json.loads(line); P[str(p['protonym_id'])] = p
     NAMES = {d['protonym_key']: d for d in csv.DictReader(open(a.names, encoding='utf-8'), delimiter='\t')}
     AW = {}
-    r = csv.reader(lines(a.antweb), delimiter='\t'); H = {h: i for i, h in enumerate(next(r))}
+    r = csv.reader(lines(a.antweb), delimiter='\t', quoting=csv.QUOTE_NONE); H = {h: i for i, h in enumerate(next(r))}
     G = lambda row, k: row[H[k]] if (k in H and len(row) > H[k]) else ''
     for row in r:
         if G(row, 'type_status'):
