@@ -17,17 +17,19 @@ A reference is "needed" when AntCat holds no file for it. Each gets one way to o
   AntWiki folder   a file of the same first author and year whose title shares most of its words (score given);
                    to be confirmed by content before it is uploaded
   link in AntCat   AntCat has a web address instead of a file
-  cut from book    a chapter (nested reference) whose book has a PDF on AntCat
+  in its parent    a chapter or a description inside another work (nested reference) whose parent has a PDF on
+                   AntCat: nothing to find
   to find          none of these: the sheet for Brian
 Order within a sheet: names described in the reference, then citations in history lines, most first.
 """
-import argparse, csv, os, re, sys, unicodedata
+import argparse, csv, html, os, re, sys, unicodedata
 from collections import defaultdict
 
 csv.field_size_limit(10**9)
+# function words only: "a new ant species from the Ukraine" must not match on "Ukraine" alone (found 7 Dec 2026)
 STOP = {'the', 'and', 'of', 'in', 'on', 'a', 'an', 'der', 'die', 'das', 'und', 'von', 'des', 'de', 'la', 'le', 'les', 'du',
-        'et', 'sur', 'del', 'el', 'los', 'las', 'y', 'e', 'di', 'da', 'do', 'dos', 'with', 'from', 'for', 'to', 'new',
-        'hymenoptera', 'formicidae', 'ants', 'ant', 'species', 'genus', 'notes', 'note', 'sp', 'nov', 'n'}
+        'et', 'sur', 'del', 'el', 'los', 'las', 'y', 'e', 'di', 'da', 'do', 'dos', 'with', 'from', 'for', 'to',
+        'hymenoptera', 'formicidae', 'sp', 'nov', 'n'}
 
 
 def fold(s):
@@ -40,7 +42,7 @@ def words(title):
 
 
 def plain(s):
-    return re.sub(r'</?i>', '', s or '')
+    return html.unescape(re.sub(r'</?i>', '', s or ''))
 
 
 def title_of(full):
@@ -75,7 +77,10 @@ def best_antwiki(idx, key, year, title):
     tw = set(words(title))
     best = None
     for w, size, p in cands:
-        score = (len(tw & w) / max(1, min(len(tw), len(w)))) if (tw and w) else 0.0
+        both = len(tw & w)
+        score = (both / min(len(tw), len(w))) if (tw and w) else 0.0
+        if both < 3 and tw != w:      # a short overlap counts only when the two titles are the same words
+            score = min(score, 0.5)
         if best is None or (score, size) > (best[0], best[1]):   # equal titles: the larger file is the whole work
             best = (score, size, p)
     return best, len(cands)
@@ -103,7 +108,7 @@ def main():
         elif r['pdf'] == 'link':
             way, detail = 'link in AntCat', r['url']
         elif parent and parent['pdf'] == 'file':
-            way, detail = 'cut from book', f"its pages, from reference {parent['reference_id']} ({plain(parent['key'])}): {parent['file_name']}"
+            way, detail = 'in its parent', f"its pages are in reference {parent['reference_id']} ({plain(parent['key'])}): {parent['file_name']}"
         elif best and n:
             detail = f"same author and year in the AntWiki folder, title unsure ({best[0]:.2f}): {best[2]}"
         elif parent:
@@ -151,18 +156,20 @@ def main():
     cols_find = [('Citation', 'citation'), ('Reference in full', 'full_reference'), ('AntCat link', 'antcat_link'),
                  ('Names described in it', 'described_names'), ('Citations in history lines', 'history_citations'),
                  ('Kind', 'kind'), ('Lead, if any', 'detail'), ('Found: file name or web address', 'found'), ('Note', 'note')]
-    sheet('To find', find, cols_find, [26, 80, 38, 10, 10, 9, 50, 40, 30], first=True)
+    sheet('To find', [e for e in find if used(e)], cols_find, [26, 80, 38, 10, 10, 9, 50, 40, 30], first=True)
     cols_easy = [('Citation', 'citation'), ('Reference in full', 'full_reference'), ('AntCat link', 'antcat_link'),
                  ('Names described in it', 'described_names'), ('Citations in history lines', 'history_citations'),
                  ('How to get it', 'way'), ('Where', 'detail'), ('AntCat has', 'antcat_has')]
     sheet('Easy to get', easy, cols_easy, [26, 70, 38, 10, 10, 16, 70, 14])
+    sheet('To find, not used in catalogue', [e for e in find if not used(e)], cols_find, [26, 80, 38, 10, 10, 9, 50, 40, 30])
     ws = wb.create_sheet('Summary')
     lines = [('References in AntCat', len(rows)), ('With a PDF file on AntCat', sum(1 for r in rows if r['pdf'] == 'file') - len(broken)),
              ('Without a file', len(out)), ('', ''),
              ('Easy to get: file in the AntWiki folder (to confirm by content)', sum(1 for e in easy if e['way'] == 'AntWiki folder')),
              ('Easy to get: AntCat has a web address', sum(1 for e in easy if e['way'] == 'link in AntCat')),
-             ('Easy to get: chapter of a book that is on AntCat', sum(1 for e in easy if e['way'] == 'cut from book')),
-             ('To find', len(find)), ('  of these, used in the catalogue (a name described or a history citation)', sum(1 for e in find if used(e))),
+             ('Nothing to find: its pages are in its parent work, which is on AntCat', sum(1 for e in easy if e['way'] == 'in its parent')),
+             ('To find, used in the catalogue (a name described or a history citation): sheet "To find"', sum(1 for e in find if used(e))),
+             ('To find, not used in the catalogue', sum(1 for e in find if not used(e))),
              ('  of these, original descriptions (at least one name described)', sum(1 for e in find if e['described_names']))]
     for l in lines:
         ws.append(list(l))
