@@ -27,7 +27,8 @@ require 'json'
 require 'set'
 
 SPECIES_GROUP = %w[SpeciesName SubspeciesName InfrasubspeciesName].freeze
-OUT = Rails.root.join('tmp', 'protonym_flags.jsonl')
+# OUT_PREFIX (set by gender/run_readonly_export.sh, 2026-12-07) names the file "<prefix>_protonym_flags.jsonl".
+OUT = ENV['OUT_PREFIX'] ? "#{ENV['OUT_PREFIX']}_protonym_flags.jsonl" : Rails.root.join('tmp', 'protonym_flags.jsonl')
 FileUtils.mkdir_p(File.dirname(OUT))
 ActiveRecord::Base.logger = nil   # staging logs every SQL query at DEBUG; 300 KB of output on 2026-11-03
 
