@@ -12,6 +12,7 @@
 #                     (epithet, cleaned name and the taxon's name cache follow). The protonym's name record, which
 #                     holds the original spelling, is never touched: the row is held if the record is shared.
 #   kind protonym     record_id = protonym id; field one of PROTONYM_FIELDS; rows of one protonym are saved together
+#                     (since 8 Dec 2026 including the three type-information fields)
 #   kind taxon_delete record_id = taxon id; field status; old = 'unavailable misspelling', new empty. Deletes a
 #                     misspelling record only: held unless its status and name are as given and nothing links to it
 #                     (Taxon#what_links_here, as the taxon form's Delete). Before the delete the whole record (taxon,
@@ -71,9 +72,13 @@ ADD_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf Comb
 ADD_KEYS = %w[type object_protonym_id object_taxon_id reference_id ref_key pages].freeze
 # notes_taxt: the public protonym note, added 22 Nov 2026 (Brian) to replace the four "Not resolved" gender notes;
 # like the other fields, written only from an exact old value.
+# primary_type_information_taxt, secondary_type_information_taxt, type_notes_taxt: added 8 Dec 2026 (Brian's yes) for
+# the corrections from Bradley Reynolds's type-specimen workbooks. Written only from the exact old value; AntCat's taxt
+# cleanup runs on save, and a stored text that differs from `new` rejects the group (nothing of it is kept).
 PROTONYM_FIELDS = %w[gender_agreement_type part_of_speech_basis interpretation_status masculine_epithet
                      feminine_epithet neuter_epithet spelling_basis etymology_taxt etymology_source
-                     etymology_pages etymology_translation etymology_derivation notes_taxt].freeze
+                     etymology_pages etymology_translation etymology_derivation notes_taxt
+                     primary_type_information_taxt secondary_type_information_taxt type_notes_taxt].freeze
 SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TAXON_NAME_SUMMARY'],
             'protonym' => ENV['PROTONYM_SUMMARY'], 'taxon_delete' => ENV['TAXON_DELETE_SUMMARY'],
             'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'],
