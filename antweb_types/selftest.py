@@ -104,6 +104,8 @@ PROTONYMS = [
          secondary_type_taxt='Secondary type material: paralectotype workers (number not stated). Secondary type locality: same as for lectotype. Secondary type depository: MHNG (perhaps also BMNH).'),
     dict(protonym_id=32, name='Crematogaster scutellaris var. alii', author='Forel, A.', year=1907,
          primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Tunisia. Primary type depository: MHNG (perhaps also NHMB).'),
+    dict(protonym_id=34, name='Leptogenys dentilobis', author='Forel, A.', year=1900,
+         primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: India. Primary type depositories: MHNG, NHMB (perhaps also BMNH or OXUM). Primary type specimen: CASENT0900340.'),
     dict(protonym_id=33, name='Polyrhachis flavoflagellata', author='Karavaiev, V.', year=1927,
          primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Indonesia. Primary type depositories: QMBA, SIZK. Primary type specimen: CASENT0900330.'),
 ]
@@ -161,6 +163,7 @@ AW_ROWS = [
     ['casent0900310', 'lectotype of Crematogaster biroi quadriruga Forel, 1911', 'Crematogaster', 'biroi', 'quadriruga', 'MHNG', 'Thailand', 'X', 'worker', '1 worker'],
     ['casent0900311', 'syntype of Crematogaster biroi quadriruga Forel, 1911', 'Crematogaster', 'biroi', 'quadriruga', 'NHMUK', 'Thailand', 'X', 'worker', '1 worker'],
     ['casent0900320', 'syntype of Crematogaster scutellaris alii Forel, 1907', 'Crematogaster', 'scutellaris', 'alii', 'MHNG', 'Tunisia', 'X', 'worker', '1 worker'],
+    ['casent0900341', 'syntype of Leptogenys dentilobis Forel, 1900', 'Leptogenys', 'dentilobis', '', 'NHMUK', 'India', 'X', 'worker', '1 worker'],
     ['casent0900331', 'syntype of Polyrhachis flavoflagellata Karavaiev, 1927', 'Polyrhachis', 'flavoflagellata', '', 'NHMB', 'Indonesia', 'X', 'worker', '1 worker'],
 ]
 
@@ -275,6 +278,8 @@ def main():
           f"sample 2: '(perhaps also BMNH)' with a BMNH syntype must read 'BMNH, MHNG': {g('31', 'secondary_new')} | {g('31', 'review_flags')}")
     check(g('32', 'primary_new').endswith('Primary type depository: MHNG (perhaps also NHMB). Primary type specimen: CASENT0900320.'),
           f"sample 2: a remark no specimen confirms stays: {g('32', 'primary_new')}")
+    check('rewrite by hand' in g('34', 'review_flags') and '(perhaps also BMNH or OXUM)' in g('34', 'primary_new') and g('34', 'clean') == '',
+          f"sample 2: 'perhaps also BMNH or OXUM' confirmed by a BMNH specimen goes by hand: {g('34', 'primary_new')} | {g('34', 'review_flags')}")
     check(g('33', 'primary_new').endswith('Primary type depositories: NHMB, QMBA, SIZK. Primary type specimens: CASENT0900330, CASENT0900331.') and g('33', 'clean') == 'yes',
           f"sample 2: depositories in alphabetical order: {g('33', 'primary_new')} | {g('33', 'review_flags')}")
     check('CASENT0900131 is a worker, AntCat\'s secondary material has only male, queen' in g('30', 'review_flags') and g('30', 'clean') == '',

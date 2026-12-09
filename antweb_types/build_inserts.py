@@ -266,6 +266,7 @@ def resolve_perhaps(content, confirmed):
     Returns the new content, or None when the line is not of this form or nothing is confirmed."""
     m = PERHAPS.match(content.strip().rstrip('.').strip())
     if not m: return None
+    if re.search(r'\bor\b', m.group(2)): return None      # "perhaps also BMNH or OXUM": by hand (flagged by the caller)
     main = m.group(1).split(', '); maybe = re.split(r',? (?:and )?|, ', m.group(2))
     maybe = [x for x in maybe if x]
     yes = [x for x in maybe if any(x == c or same_dep(c, x) for c in confirmed)]
@@ -285,6 +286,9 @@ def add_codes(t, which, new_codes, deps_to_add, flags, replace=None, confirmed=(
         for s_ in [s for s in segments(t if t.endswith('.') else t + '.') if s[0] == 'depository']:
             tt = t if t.endswith('.') else t + '.'
             new = resolve_perhaps(tt[s_[2]:s_[3]], confirmed)
+            mo = re.search(r'\(perhaps also ([^)]*\bor\b[^)]*)\)', tt[s_[2]:s_[3]])
+            if mo and any(re.search(rf'\b{re.escape(c)}\b', mo.group(1)) for c in confirmed):
+                flags.append(f"{which.lower()} depository remark \"perhaps also {mo.group(1)}\": a specimen confirms one; rewrite by hand")
             if new is not None:
                 n_ = len(new.split(' (perhaps')[0].split(', '))
                 t = set_segment(tt, s_, f"{which} type depositor{'ies' if n_ > 1 else 'y'}", new)
