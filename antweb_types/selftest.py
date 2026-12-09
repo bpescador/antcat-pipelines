@@ -33,6 +33,9 @@ Added 2026-12-07 (the seven drafting faults of Bradley's first linker sample, we
   5. a full block is never clean
   6. a newer registration replaces the code AntCat has ("BMNH In.24369" -> BMNHP24369), flagged
   7. a replacement name's specimen goes on the protonym it replaces
+Added 2026-12-09 (Bradley's linker sample 2):
+  - depositories are listed in alphabetical order when one is added
+  - "X (perhaps also Y)" with an AntWeb type specimen in Y reads "X, Y" (sorted); an unconfirmed remark stays
 """
 import csv, json, os, subprocess, sys, tempfile
 
@@ -95,6 +98,14 @@ PROTONYMS = [
     dict(protonym_id=28, name='Formica rufa var. substituta', author='Emery, C.', year=1925, primary_type_taxt=''),
     dict(protonym_id=29, name='Formica rufa var. prior', author='Ruzsky, M.', year=1905,
          primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Russia. Primary type depository: MHNG.'),
+    # 2026-12-09, Bradley's linker sample 2: depositories in alphabetical order; "(perhaps also X)" resolved by a specimen in X
+    dict(protonym_id=31, name='Crematogaster biroi var. quadriruga', author='Forel, A.', year=1911,
+         primary_type_taxt='Primary type material: lectotype worker (by designation of {ref 4}: 594). Primary type locality: lectotype Thailand. Primary type depository: MHNG.',
+         secondary_type_taxt='Secondary type material: paralectotype workers (number not stated). Secondary type locality: same as for lectotype. Secondary type depository: MHNG (perhaps also BMNH).'),
+    dict(protonym_id=32, name='Crematogaster scutellaris var. alii', author='Forel, A.', year=1907,
+         primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Tunisia. Primary type depository: MHNG (perhaps also NHMB).'),
+    dict(protonym_id=33, name='Polyrhachis flavoflagellata', author='Karavaiev, V.', year=1927,
+         primary_type_taxt='Primary type material: syntype workers (number not stated). Primary type locality: Indonesia. Primary type depositories: QMBA, SIZK. Primary type specimen: CASENT0900330.'),
 ]
 FLAGS = [dict(protonym_id=12, name_type='SpeciesName', nomen_nudum=False, replacement_name=True,
               replacement_name_taxt=False, taxon_statuses=['valid']),
@@ -109,7 +120,7 @@ INSTITUTIONS = [dict(abbreviation=a, name=n) for a, n in [
     ('INBio', '[Also INBC] Instituto Nacional de Biodiversidad, Costa Rica'),
     ('SMNK', 'Staatliches Museum fuer Naturkunde, Karlsruhe'), ('MHNG', 'Geneve'), ('MSNG', 'Genova'),
     ('MNHU', 'Berlin'), ('SAMC', 'Cape Town'), ('MZBJ', 'Bogor'), ('CASC', 'San Francisco'), ('USNM', 'Washington'),
-    ('NHMW', 'Wien')]]
+    ('NHMW', 'Wien'), ('NHMB', 'Basel'), ('QMBA', 'Brisbane'), ('SIZK', 'Kiev')]]
 AW_COLS = ['code', 'type_status', 'genus', 'species', 'subspecies', 'ownedby', 'country',
            'localityname', 'caste', 'life_stage']
 AW_ROWS = [
@@ -147,6 +158,10 @@ AW_ROWS = [
     ['bmnhp24369', 'holotype', 'Taphopone', 'lapidea', '', 'BMNH', 'UK', 'X', 'queen', '1aQ'],
     ['casent0900131', 'syntype of Crematogaster insularis Andre, 1887', 'Crematogaster', 'insularis', '', 'NHMW', 'Madagascar', 'X', 'worker', '1 worker'],
     ['antweb0900128', 'syntype of Formica rufa substituta Emery, 1925', 'Formica', 'substituta', '', 'MHNG', 'Russia', 'X', 'worker', '1 worker'],
+    ['casent0900310', 'lectotype of Crematogaster biroi quadriruga Forel, 1911', 'Crematogaster', 'biroi', 'quadriruga', 'MHNG', 'Thailand', 'X', 'worker', '1 worker'],
+    ['casent0900311', 'syntype of Crematogaster biroi quadriruga Forel, 1911', 'Crematogaster', 'biroi', 'quadriruga', 'NHMUK', 'Thailand', 'X', 'worker', '1 worker'],
+    ['casent0900320', 'syntype of Crematogaster scutellaris alii Forel, 1907', 'Crematogaster', 'scutellaris', 'alii', 'MHNG', 'Tunisia', 'X', 'worker', '1 worker'],
+    ['casent0900331', 'syntype of Polyrhachis flavoflagellata Karavaiev, 1927', 'Polyrhachis', 'flavoflagellata', '', 'NHMB', 'Indonesia', 'X', 'worker', '1 worker'],
 ]
 
 fails = []
@@ -239,7 +254,7 @@ def main():
     check(g('20', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimens: CASENT0900100, CASENT0900101.') and g('20', 'clean') == 'yes',
           f"fault 1 (specimens): {g('20', 'primary_new')} | {g('20', 'review_flags')}")
     check(g('21', 'primary_new').endswith('Primary type depository: MHNG. Primary type specimen: CASENT0900110 (lectotype).'), f"fault 2 (lectotype in primary): {g('21', 'primary_new')}")
-    check(g('21', 'secondary_new').endswith('Secondary type depositories: MHNG, BMNH, MSNG. Secondary type specimens: CASENT0900111, CASENT0900112.'),
+    check(g('21', 'secondary_new').endswith('Secondary type depositories: BMNH, MHNG, MSNG. Secondary type specimens: CASENT0900111, CASENT0900112.'),
           f"faults 2 and 3 (syntypes of a lectotype record go secondary, with their depositories as AntCat codes): {g('21', 'secondary_new')}")
     check("AntCat's secondary material counts 1" in g('21', 'review_flags'), f"more paralectotypes than AntCat counts not flagged: {g('21', 'review_flags')}")
     check('CASENT0900111 is a major worker' in g('21', 'review_flags') and 'CASENT0900112 is a' not in g('21', 'review_flags'),
@@ -256,6 +271,12 @@ def main():
     check('caste worker' in excl2.get('FOCOL0900127', {}).get('reason', ''), 'fault 4: the worker of a male-only species is not in linker_excluded_codes.csv')
     check(g('27', 'primary_new') == 'Primary type depository: BMNH. Primary type specimen: BMNHP24369.' and 'replaces' in g('27', 'review_flags'),
           f"fault 6 (newer registration replaces): {g('27', 'primary_new')} | {g('27', 'review_flags')}")
+    check(g('31', 'secondary_new').endswith('Secondary type depositories: BMNH, MHNG. Secondary type specimen: CASENT0900311.') and g('31', 'clean') == 'yes',
+          f"sample 2: '(perhaps also BMNH)' with a BMNH syntype must read 'BMNH, MHNG': {g('31', 'secondary_new')} | {g('31', 'review_flags')}")
+    check(g('32', 'primary_new').endswith('Primary type depository: MHNG (perhaps also NHMB). Primary type specimen: CASENT0900320.'),
+          f"sample 2: a remark no specimen confirms stays: {g('32', 'primary_new')}")
+    check(g('33', 'primary_new').endswith('Primary type depositories: NHMB, QMBA, SIZK. Primary type specimens: CASENT0900330, CASENT0900331.') and g('33', 'clean') == 'yes',
+          f"sample 2: depositories in alphabetical order: {g('33', 'primary_new')} | {g('33', 'review_flags')}")
     check('CASENT0900131 is a worker, AntCat\'s secondary material has only male, queen' in g('30', 'review_flags') and g('30', 'clean') == '',
           f"a worker paralectotype where AntCat's secondary material has only a queen and a male: {g('30', 'review_flags')}")
     check('28' not in adds2 and '28' not in held2, 'fault 7: the replacement name still has a row')

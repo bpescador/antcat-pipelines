@@ -259,11 +259,36 @@ def set_segment(t, seg, label, content):
     tail = t[e:]
     return t[:a] + f"{label}: {content}." + (' ' + tail.lstrip() if tail.strip() else '')
 
-def add_codes(t, which, new_codes, deps_to_add, flags, replace=None):
+PERHAPS = re.compile(r'^([A-Za-z][A-Za-z\-]*(?:, [A-Za-z][A-Za-z\-]*)*) \(perhaps also ([A-Za-z][A-Za-z\-]*(?:,? (?:and )?[A-Za-z][A-Za-z\-]*)*)\)$')
+def resolve_perhaps(content, confirmed):
+    """9 Dec (Bradley, sample 2): "MHNG (perhaps also BMNH)" with a type specimen in BMNH on
+    AntWeb reads "BMNH, MHNG". Codes of the remark that no specimen confirms stay in it.
+    Returns the new content, or None when the line is not of this form or nothing is confirmed."""
+    m = PERHAPS.match(content.strip().rstrip('.').strip())
+    if not m: return None
+    main = m.group(1).split(', '); maybe = re.split(r',? (?:and )?|, ', m.group(2))
+    maybe = [x for x in maybe if x]
+    yes = [x for x in maybe if any(x == c or same_dep(c, x) for c in confirmed)]
+    if not yes: return None
+    rest = [x for x in maybe if x not in yes]
+    out = ', '.join(sorted(set(main) | set(yes)))
+    return out + (f" (perhaps also {', '.join(rest)})" if rest else '')
+
+def add_codes(t, which, new_codes, deps_to_add, flags, replace=None, confirmed=()):
     """Return the field text with new_codes on its specimen line (and deps_to_add on its
     depository line). which = 'Primary' or 'Secondary'. Problems go to flags and the field is
-    still drafted as well as it can be. replace = {old text: new code} (fault 6)."""
+    still drafted as well as it can be. replace = {old text: new code} (fault 6).
+    confirmed = AntCat codes of the depositories of the specimens being added: a
+    "(perhaps also X)" remark that one of them confirms is resolved (resolve_perhaps)."""
     t = (t or '').strip()
+    if confirmed and t and not NGC_LABEL.search(t):
+        for s_ in [s for s in segments(t if t.endswith('.') else t + '.') if s[0] == 'depository']:
+            tt = t if t.endswith('.') else t + '.'
+            new = resolve_perhaps(tt[s_[2]:s_[3]], confirmed)
+            if new is not None:
+                n_ = len(new.split(' (perhaps')[0].split(', '))
+                t = set_segment(tt, s_, f"{which} type depositor{'ies' if n_ > 1 else 'y'}", new)
+                break
     if t and NGC_LABEL.search(t):
         flags.append(f"{which.lower()} field has NGC-style labels: relabel first"); return ''
     if t and not t.endswith('.'): t += '.'
@@ -289,11 +314,12 @@ def add_codes(t, which, new_codes, deps_to_add, flags, replace=None):
             if have is None:
                 flags.append(f"{which.lower()} depository line is not a plain list: add {', '.join(deps_to_add)} by hand")
             else:
-                allc = have + [d for d in deps_to_add if d not in have]
+                # 9 Dec (Bradley, sample 2): AntCat lists depositories in alphabetical order
+                allc = sorted(set(have) | set(deps_to_add))
                 t = set_segment(t, dsegs[0], f"{which} type depositor{'ies' if len(allc) > 1 else 'y'}", ', '.join(allc))
         else:
             ssegs = [s for s in segs if s[0] == 'specimen']
-            line = f"{which} type depositor{'ies' if len(deps_to_add) > 1 else 'y'}: {', '.join(deps_to_add)}."
+            line = f"{which} type depositor{'ies' if len(deps_to_add) > 1 else 'y'}: {', '.join(sorted(deps_to_add))}."
             if ssegs: t = (t[:ssegs[0][1]].rstrip() + ' ' + line + ' ' + t[ssegs[0][1]:]).strip()
             else: t = (t + ' ' + line).strip()
         segs = segments(t)
@@ -476,7 +502,8 @@ for pid in list(autoP):
             if ack in SING and (len([s for s in to_primary if s['kind'] in SING or s['kind'] == 'type']) > 1
                                 or (existing_codes and not repl and any(s['kind'] == ack for s in to_primary))):
                 flags.append(f"more than one specimen for a {ack}")
-            prim_new = add_codes(cur, 'Primary', codes, deps_add, flags, repl)
+            conf = [x for s in to_primary if s['dep'] for x in (s['dep'], antcat_dep(s['dep'], plisted)[0])]
+            prim_new = add_codes(cur, 'Primary', codes, deps_add, flags, repl, confirmed=conf)
         # ---- secondary field (fault 2: paralectotypes)
         if to_secondary:
             scast = castes_in_material(sec)
@@ -505,7 +532,8 @@ for pid in list(autoP):
                 if d in slisted or any(same_dep(d, x) for x in slisted): continue
                 if d not in deps_add: deps_add.append(d)
             if to_secondary:
-                sec_new = add_codes(sec, 'Secondary', [s['code'].upper() for s in to_secondary], deps_add, flags)
+                conf = [x for s in to_secondary if s['dep'] for x in (s['dep'], antcat_dep(s['dep'], slisted)[0])]
+                sec_new = add_codes(sec, 'Secondary', [s['code'].upper() for s in to_secondary], deps_add, flags, confirmed=conf)
                 stated = material_count(sec)
                 have = sum(len([x for x in re.split(r',\s*', sec[b_:e_].strip().rstrip('.')) if x.strip()])
                            for w_, a_, b_, e_ in segments(sec) if w_ == 'specimen')
