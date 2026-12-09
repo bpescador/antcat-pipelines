@@ -12,19 +12,22 @@ each, and the reviewer answers: Add as drafted / Add with change / Do not add / 
 Pass rule for the bulk write (plan step A7): at least 27 of 30 as drafted and no new kind of fault.
 
 Strata (a row falls in the first that fits):
+  remark         a "(perhaps also X)" remark resolved by a specimen in X (from 9 Dec; quota 0 unless --quota names it)
   secondary      a lectotype or neotype record: AntWeb's syntypes go in the secondary field
   lectotype      AntWeb's lectotype or neotype added as "CODE (lectotype)"
   depository     a depository is added to the line
   append         codes appended to an existing specimen line
   line           a specimen line added
 --skip-ids: protonym ids not to sample again (one per line; the 30 of the first sample).
+--quota "remark:5,secondary:6,...": other quotas (default the five above). --sample N, --history TEXT,
+--changes TEXT: the tab name and the workbook's opening lines for a sample after the second (9 Dec).
 """
 import argparse, csv, gzip, json, random, re
 from collections import Counter, defaultdict
 csv.field_size_limit(10**9)
 
 QUOTA = [('secondary', 7), ('lectotype', 3), ('depository', 7), ('append', 6), ('line', 7)]
-KIND = {'secondary': "syntypes to the secondary field (lectotype record)", 'lectotype': "lectotype or neotype code",
+KIND = {'remark': "depository remark resolved by a specimen", 'secondary': "syntypes to the secondary field (lectotype record)", 'lectotype': "lectotype or neotype code",
         'depository': "specimen line, depository added", 'append': "appended to a specimen line", 'line': "specimen line added"}
 
 
@@ -34,6 +37,8 @@ def deps(t, which):
 
 
 def stratum(d):
+    for now, new in ((d['primary_now'], d['primary_new']), (d['secondary_now'], d['secondary_new'])):
+        if new and now.count('perhaps also') > new.count('perhaps also'): return 'remark'
     if d['secondary_new']: return 'secondary'
     if re.search(r'\((?:lectotype|neotype)\)', d['primary_new'].replace(d['primary_now'].rstrip('.'), '')): return 'lectotype'
     if deps(d['primary_new'], 'Primary') != deps(d['primary_now'], 'Primary'): return 'depository'
@@ -60,7 +65,12 @@ def main():
     ap.add_argument('--n', type=int, default=30); ap.add_argument('--seed', type=int, default=20261207)
     ap.add_argument('--skip-ids'); ap.add_argument('--minutes', type=float, default=9)
     ap.add_argument('--data-note', default='')
+    ap.add_argument('--quota', default=''); ap.add_argument('--sample', type=int, default=2)
+    ap.add_argument('--history', default=''); ap.add_argument('--changes', default='')
     a = ap.parse_args()
+    global QUOTA
+    if a.quota: QUOTA = [(k, int(v)) for k, v in (x.split(':') for x in a.quota.split(','))]
+    if 'line' not in dict(QUOTA): QUOTA.append(('line', 0))
 
     rows = list(csv.DictReader(open(a.adds, encoding='utf-8')))
     skip = {l.strip() for l in open(a.skip_ids)} if a.skip_ids else set()
@@ -113,23 +123,24 @@ def main():
         'title': a.title,
         'link_note': 'The first column links to the AntCat protonym. The AntWeb column lists each code; open it as antweb.org/specimen/CODE.',
         'intro': [
-            f"Your first sample (week 3, 11 Nov) found seven faults in how the linker drafts its additions. All seven are fixed. "
-            f"This is the second sample: {len(out)} rows, all from the rows the linker now calls clean.",
+            (a.history or f"Your first sample (week 3, 11 Nov) found seven faults in how the linker drafts its additions. All seven are fixed. "
+            f"This is the second sample: {len(out)} rows, all from the rows the linker now calls clean."),
             f"The linker found AntWeb type specimens for {len(rows):,} protonyms whose AntCat type fields lack the code. "
             f"{len(clean):,} are clean; {flagged:,} are flagged and will not be written without a decision (they come to you later, by kind).",
             "If at least 27 of the 30 are right as drafted, and no new kind of fault shows up, the clean rows are written by AntCatBot "
-            "through the staged write. Otherwise we fix and send a third sample." + (' ' + a.data_note if a.data_note else '')],
+            "through the staged write. Otherwise we fix and send another sample." + (' ' + a.data_note if a.data_note else '')],
         'assumptions': [
             f"About {a.minutes:g} minutes a row, from your week 3 time (8.5 minutes a linker row).",
             "What changed since the first sample: (1) specimen / specimens and depository / depositories follow the count; "
             "(2) on a lectotype record AntWeb's syntypes go in the secondary field and its lectotype is written CODE (lectotype); "
             "(3) a specimen in a depository AntCat does not list adds that depository, as the code AntCat uses most (BMNH, not NHMUK; MNHU, not ZMHB); "
             "(4) a specimen whose caste AntCat's material does not include is left out; (5) full blocks are never clean; "
-            "(6) a newer registration of a code AntCat has is flagged as a replacement; (7) a replacement name's code goes to the name it replaces.",
+            "(6) a newer registration of a code AntCat has is flagged as a replacement; (7) a replacement name's code goes to the name it replaces."
+            + (' ' + a.changes if a.changes else ''),
             "Not in the clean rows, so not sampled: material-kind conflicts (AntWeb syntype, AntCat holotype), a holotype in another depository, "
-            "depositories that are not AntCat codes, depository lines with remarks in them, records still on NGC-style labels, full blocks."],
+            "depositories that are not AntCat codes, depository remarks no specimen resolves, records still on NGC-style labels, full blocks."],
         'days': [
-            dict(tab='Linker sample 2', title=f'{len(out)} clean linker additions', csv=f'{a.out}/linker_sample.csv',
+            dict(tab=f'Linker sample {a.sample}', title=f'{len(out)} clean linker additions', csv=f'{a.out}/linker_sample.csv',
                  what=["Each row is one protonym. \"Will read\" shows the lines that change, as they will read; lines not shown stay as they are.",
                        "Check against the AntCat page and the AntWeb specimens (labels, caste, depository): is the drafted text right as it stands? "
                        "Locality is never taken from AntWeb.",
