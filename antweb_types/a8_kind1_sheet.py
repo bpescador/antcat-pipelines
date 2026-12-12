@@ -2,14 +2,18 @@
 """A8 kind 1 workbook: "holotype (?)" in AntCat, syntypes on AntWeb. One row per protonym with the
 original description's passage (a8_kind1_evidence.py) and the AntWeb pins. Writes CSV + week.json
 for bolton/review_week.py.
-  python3 a8_kind1_sheet.py EVIDENCE.tsv ANTWEB.tsv.gz OUTDIR N [--skip-ids FILE]
+  python3 a8_kind1_sheet.py EVIDENCE.tsv ANTWEB.tsv.gz OUTDIR N [--skip-ids FILE] [--part P] [--date 'D Mon YYYY']
 """
 import csv, gzip, json, os, re, sys
 from collections import Counter
 csv.field_size_limit(10**9)
 ev, awf, out, N = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 skip = set()
-if '--skip-ids' in sys.argv: skip = {l.strip() for l in open(sys.argv[sys.argv.index('--skip-ids') + 1])}
+if '--skip-ids' in sys.argv:
+    for f_ in sys.argv[sys.argv.index('--skip-ids') + 1].split(','):
+        skip |= {l.strip() for l in open(f_) if l.strip()}
+PART = int(sys.argv[sys.argv.index('--part') + 1]) if '--part' in sys.argv else 1
+DATE = sys.argv[sys.argv.index('--date') + 1] if '--date' in sys.argv else '10 Dec 2026'
 rows = [r for r in csv.DictReader(open(ev, encoding='utf-8'), delimiter='\t') if r['protonym_id'] not in skip]
 codes = {c.strip().upper() for r in rows for c in r['codes'].split(',') if c.strip()}
 aw = {}
@@ -47,12 +51,12 @@ with open(f'{out}/a8_kind1_rows.csv', 'w', newline='', encoding='utf-8') as f:
     w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(outrows)
 left = len(rows) - len(pick)
 spec = {
- 'title': 'AntCat for Bradley Reynolds: type specimens, "holotype (?)" against AntWeb syntypes, part 1 (10 Dec 2026)',
+ 'title': f'AntCat for Bradley Reynolds: type specimens, "holotype (?)" against AntWeb syntypes, part {PART} ({DATE})',
  'link_note': 'The first column links to the AntCat protonym. Open a specimen as antweb.org/specimen/CODE; the original description is on the AntCat reference page.',
  'intro': [
   f"These are protonyms whose AntCat type material reads \"holotype (?)\" (Bolton's doubt whether the description was based on one specimen), "
   f"while AntWeb has one or more pins labelled syntype. The linker will not add the AntWeb codes until each is decided. 280 protonyms in all; "
-  f"this part has {len(outrows)}, the ones whose original description we found in the library, grouped by author.",
+  f"this part (part {PART}) has {len(outrows)} of those whose original description we found in the library, grouped by author.",
   "Each row shows the description as we read it (OCR, so words can be wrong; the PDF is on the AntCat reference page), and every AntWeb pin "
   "with its label status, caste, depository and locality.",
   "The question is one per protonym: was the name based on one specimen (then it is the holotype, and AntWeb's syntype label is wrong) "
@@ -63,7 +67,7 @@ spec = {
   "Signs of one specimen: \"un seul exemplaire\", \"1 ♀\", a single measurement where the author gives ranges elsewhere, \"the type\". "
   "Signs of several: \"plusieurs\", a range of lengths, several localities or nests, more than one pin from the type locality on AntWeb.",
   f"Not in this part: {left} protonyms (the rest of the found descriptions, and those whose description is not in the library or where we "
-  "could not find the name in it). They follow in part 2."],
+  f"could not find the name in it). They follow in part {PART + 1}."],
  'days': [dict(tab='Holotype or syntypes', title=f'{len(outrows)} protonyms, "holotype (?)" in AntCat',
     csv=f'{out}/a8_kind1_rows.csv',
     what=["One row per protonym. Read the passage (and the PDF if the passage is cut or the OCR unclear) and the AntWeb pins.",
