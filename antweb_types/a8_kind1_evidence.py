@@ -2,13 +2,19 @@
 """A8 kind 1: protonyms whose AntCat material reads "holotype (?)" while AntWeb has syntypes.
 For each, find the original description in the Mac literature library and pull the passage
 around the name (type material, locality, specimen counts). READ ONLY.
-  python3 a8_kind1_evidence.py ADDS.csv COMPLETENESS.jsonl TYPEINFO.jsonl LIBRARY OUT.tsv
+  python3 a8_kind1_evidence.py ADDS.csv COMPLETENESS.jsonl TYPEINFO.jsonl LIBRARY OUT.tsv [--ids FILE]
+--ids FILE: one protonym id per line; takes those protonyms instead of the kind 1 rows.
 """
 import csv, json, re, sqlite3, sys, unicodedata, os
 csv.field_size_limit(10**9)
 adds, comp, typ, lib, out = sys.argv[1:6]
 fold = lambda s: unicodedata.normalize('NFKD', s or '').encode('ascii', 'ignore').decode().lower()
-rows = [r for r in csv.DictReader(open(adds, encoding='utf-8')) if re.search(r'vs AntCat material holotype \(\?\)', r['review_flags'])]
+rows = list(csv.DictReader(open(adds, encoding='utf-8')))
+if '--ids' in sys.argv:   # any set of protonyms (A8 kind 2 and later kinds)
+    IDS = {l.strip() for l in open(sys.argv[sys.argv.index('--ids') + 1]) if l.strip()}
+    rows = [r for r in rows if r['protonym_id'] in IDS]
+else:
+    rows = [r for r in rows if re.search(r'vs AntCat material holotype \(\?\)', r['review_flags'])]
 want = {r['protonym_id'] for r in rows}
 C = {}
 for l in open(comp, encoding='utf-8'):
