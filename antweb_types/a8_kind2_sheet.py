@@ -106,9 +106,11 @@ spec = {
           "Not type material = other locality, collector or date, or specimens the description does not cover. "
           "Syntypes = the description rests on more than one specimen, so AntCat's \"holotype\" is wrong and these are syntypes. "
           "Paratype or other = type material, but not the name-bearing type (say what). Unsure = give your reason.",
-          "If the pins need different answers, choose the one for the marked pins and give the rest in the note, by code."],
+          "The verdict is for the marked pins (the ones in the other museum). In the next two columns give, by code, the pin you take to be the holotype "
+          "(wherever it is, also when it is the one in AntCat's museum) and every pin that is not type material. Anything else goes in the note."],
     columns=[['n', 'Row', 6], ['protonym', 'Name', 24], ['authorship', 'Original description', 18], ['now', 'AntCat primary now', 40],
              ['antweb', 'AntWeb pins: code, label, caste, depository, locality', 46], ['passage', 'What the description says (OCR)', 70]],
-    inputs=[['Verdict', 20, ['Pin is the holotype', 'Not type material', 'Syntypes', 'Paratype or other', 'Unsure']], ['Note', 36, None]], link='url')]}
+    inputs=[['Verdict', 20, ['Pin is the holotype', 'Not type material', 'Syntypes', 'Paratype or other', 'Unsure']],
+            ['Holotype pin (code), if you can tell', 18, None], ['Pins that are not type material (codes)', 22, None], ['Note', 36, None]], link='url')]}
 json.dump(spec, open(f'{out}/week.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 print(len(outrows), 'rows;', Counter(r['author'] for r in pick).most_common(8), '; left', left)
