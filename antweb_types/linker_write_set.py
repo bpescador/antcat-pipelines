@@ -6,6 +6,10 @@ READ ONLY: writes files beside the linker output; nothing is written to AntCat.
 
   python3 linker_write_set.py PRIMARY_ADDS.csv ANTWEB.tsv.gz OUTDIR TAG
                               [--ledger=LEDGER.tsv] [--hold-ids=ID,ID] [--export-date='17 Dec 2026']
+                              [--rows-ids=FILE --summary='edit summary']
+
+--rows-ids: take exactly these protonyms, flagged or not (the rule sets of rule_sets.py, whose own checks replace
+the "clean" test); the country, ledger and hold checks below still apply. --summary replaces the edit summary.
 
 A row is written only if it is clean (no review flag) AND passes the checks here. Everything else is held with its
 reason, for a rule or a person:
@@ -115,6 +119,10 @@ if __name__ == '__main__':
                 not_type.add(r['specimen_code'].upper())
     rows = list(csv.DictReader(open(adds, encoding='utf-8')))
     clean = [r for r in rows if r['clean'] == 'yes']
+    if 'rows-ids' in OPTS:
+        take = {l.strip() for l in open(OPTS['rows-ids']) if l.strip()}
+        clean = [r for r in rows if r['protonym_id'] in take]
+        assert len(clean) == len(take), f'{len(take) - len(clean)} ids of --rows-ids are not in the linker output'
     want = {c for r in clean for c in codes_of(r)}
     aw = {}
     with gzip.open(awf, 'rt', encoding='utf-8', errors='replace', newline='') as f:
@@ -153,9 +161,10 @@ if __name__ == '__main__':
     with open(f'{out}/{tag}_held.csv', 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=['protonym_id', 'protonym', 'codes', 'reason']); w.writeheader(); w.writerows(held)
     date = OPTS.get('export-date', '')
-    open(f'{out}/{tag}.env', 'w').write(
-        'PROTONYM_SUMMARY=[automated] AntWeb type specimen codes added to the type fields'
-        + (f' (AntWeb specimen data of {date})' if date else '') + '\n')
+    summary = OPTS.get('summary') or ('[automated] AntWeb type specimen codes added to the type fields'
+                                      + (f' (AntWeb specimen data of {date})' if date else ''))
+    assert '\n' not in summary
+    open(f'{out}/{tag}.env', 'w').write('PROTONYM_SUMMARY=' + summary + '\n')
     groups = list(dict.fromkeys(x['group'] for x in write))
     open(f'{out}/{tag}_order.txt', 'w').write('canary ' + (groups[0] if groups else '') + '\nten ' + ','.join(groups[1:11]) + '\n')
     print(f'clean rows {len(clean)}; groups to write {len(groups)}; fields {len(write)}; held {len(held)}')
