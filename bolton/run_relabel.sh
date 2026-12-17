@@ -36,7 +36,7 @@ set -eo pipefail
 STEP=$1; TAG=$2; RMD5=$3; EXTRA=$4; T=/var/www/antcat-2/tmp; cd $T
 # run MODE [docker -e args]: runs the runner, prints its totals, records its log in $TAG.files, sets LAST to the log
 run() { M=$1; shift
-  docker exec -u antcat -w /app -e RAILS_ENV=production -e MODE=$M "$@" antcat-app bundle exec rails runner tmp/relabel_ngc_labels.rb 2>&1 | grep -v DEBUG > $TAG.out
+  docker exec -u antcat -w /app -e RAILS_ENV=production -e MODE=$M "$@" antcat-app bundle exec rails runner tmp/relabel_ngc_labels.rb 2>&1 | grep -v DEBUG > $TAG.out || { cat $TAG.out; echo "the runner failed (its output is above)"; exit 1; }
   cat $TAG.out
   U=$(sed -n 's|^request_uuid=\([0-9a-f-]*\)$|\1|p' $TAG.out | tail -1)
   test -n "$U" || { echo "the runner printed no request_uuid: it did not finish"; exit 1; }

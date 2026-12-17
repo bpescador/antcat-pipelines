@@ -27,6 +27,8 @@
 #                    (docker --env-file format, so parentheses and spaces need no quoting)
 #     CANARY_URL     the antcat.org page to look at after the canary
 #     RUNNER.rb      default: apply_grouped_changes.rb beside this script
+#   TEN=group,group,...  (optional, in the environment; 17 Dec 2026, for large sets such as the linker write): after
+#                    the canary these groups are written and shown, and a third "yes" is asked before the rest.
 # Before running: the board note (staging in use) is posted and Brian has approved the input.
 set -euo pipefail
 test "$(uname)" = Darwin || { echo "Run this on the Mac."; exit 1; }
@@ -39,6 +41,8 @@ awk -F'\t' -v c="$CANARY" '$1==c{f=1} END{exit !f}' "$INPUT" || { echo "canary g
 ST=root@143.244.182.132; PR=antcat; T=/var/www/antcat-2/tmp
 IMD5=$(md5 -q "$INPUT"); RMD5=$(md5 -q "$RUNNER"); SMD5=$(md5 -q "$SUMS")
 CAN=$(mktemp); printf 'ONLY=%s\n' "$CANARY" > "$CAN"
+TEN=${TEN:-}; TENF=$(mktemp); printf 'ONLY=%s\n' "$TEN" > "$TENF"
+if [ -n "$TEN" ]; then for g in $(echo "$TEN" | tr ',' ' '); do awk -F'\t' -v c="$g" '$1==c{f=1} END{exit !f}' "$INPUT" || { echo "TEN group not in the input: $g"; exit 1; }; done; fi
 echo "input $IMD5 ($(($(wc -l < "$INPUT") - 1)) rows)  runner $RMD5  tag $TAG  canary: $CANARY"
 
 # The remote part: same text for both servers; the first argument picks the step.
@@ -61,7 +65,7 @@ sethold() { hold; grep -qxF "$W" $H 2>/dev/null || echo "$W" >> $H; }
 dropold() { hostvars; grep -vxF "$W" $H > $H.new || true; if [ -s $H.new ]; then mv $H.new $H; else rm -f $H.new; rm -v $H; fi; }
 # a large set prints its first 30 written groups, then every held or error line and the totals (27 Nov 2026: 10,759 groups)
 short() { awk '/^  (written|would_write) /{n++; if (n<=30) print; else if (n==31) print "  ... (written groups after the first 30 not shown; totals below)"; next} {print}'; }
-verify() { printf '%s  %s\n' $RMD5 apply_grouped_changes.rb $IMD5 $TAG.tsv $SMD5 $TAG.env | md5sum -c; chmod 644 apply_grouped_changes.rb $TAG.tsv $TAG.env $TAG.canary.env; }
+verify() { printf '%s  %s\n' $RMD5 apply_grouped_changes.rb $IMD5 $TAG.tsv $SMD5 $TAG.env | md5sum -c; chmod 644 apply_grouped_changes.rb $TAG.tsv $TAG.env $TAG.canary.env; [ ! -f $TAG.ten.env ] || chmod 644 $TAG.ten.env; }
 case $STEP in
   holdcheck) hold; echo "$(hostname): free or held by this tag" ;;
   staging)
@@ -77,11 +81,12 @@ case $STEP in
     cut -f1,2,3,6,7,8 "$F" | awk 'NR<=41' | cut -c1-170   # awk reads to the end: head would end the pipe early (SIGPIPE under pipefail stopped the run of 27 Nov)
     [ "$(wc -l < "$F")" -gt 41 ] && { echo "  ... $(($(wc -l < "$F") - 41)) more rows in $F; held rows:"; cut -f1,2,3,6,7,8,9 "$F" | grep -v '^would_write' | tail -n +2 | cut -c1-200; } || true ;;
   canary)   test "$(hostname)" = antcat-prod; hold; run -e MODE=write --env-file $T/$TAG.canary.env ;;
+  ten)      test "$(hostname)" = antcat-prod; hold; test -s $TAG.ten.env; run -e MODE=write --env-file $T/$TAG.ten.env ;;
   rest)     test "$(hostname)" = antcat-prod; hold; run -e MODE=write ;;
   logs)     test -s $TAG.files || { echo "no logs recorded for $TAG on $(hostname)" >&2; exit 1; }
             tar czf ${TAG}_logs_$(hostname).tgz $TAG.files $(cat $TAG.files); md5sum ${TAG}_logs_$(hostname).tgz | cut -c1-32 ;;
   cleanup)
-    hostvars; rm -v $(cat $TAG.files) $TAG.files $TAG.tsv $TAG.env $TAG.canary.env ${TAG}_logs_$(hostname).tgz
+    hostvars; rm -v $(cat $TAG.files) $TAG.files $TAG.tsv $TAG.env $TAG.canary.env ${TAG}_logs_$(hostname).tgz; rm -fv $TAG.ten.env
     ls $T/*.files 2>/dev/null | grep -q . || rm -v apply_grouped_changes.rb   # the runner stays while another tag still has logs here
     dropold; ls ;;
 esac
@@ -93,8 +98,9 @@ for h in $ST $PR; do remote $h holdcheck; done
 for h in $ST $PR; do
   scp -q "$RUNNER" $h:$T/apply_grouped_changes.rb; scp -q "$INPUT" $h:$T/$TAG.tsv
   scp -q "$SUMS" $h:$T/$TAG.env; scp -q "$CAN" $h:$T/$TAG.canary.env
+  [ -z "$TEN" ] || scp -q "$TENF" $h:$T/$TAG.ten.env
 done
-rm -f "$CAN"
+rm -f "$CAN" "$TENF"
 
 # FROM=prod: staging was already checked and written by an earlier run of this TAG (its hold file stays set);
 # go straight to the production dump and dry run.
@@ -105,8 +111,17 @@ read -r -p "Write the canary ($CANARY) to production? Type yes: " A
 [ "$A" = yes ] || { echo "Stopped. Nothing written to production. Files and the staging hold stay for a rerun."; exit 0; }
 echo "===== 3. PRODUCTION CANARY: $CANARY";                          remote $PR canary
 echo "Look at $URL"
+if [ -n "$TEN" ]; then
+  read -r -p "Canary correct? Type yes to write the next groups ($TEN): " B
+  [ "$B" = yes ] || { echo "Stopped after the canary. Files and the staging hold stay."; exit 0; }
+  echo "===== 3b. PRODUCTION: the TEN groups";                          remote $PR ten
+  for g in $(echo "$TEN" | tr ',' ' '); do case "$g" in link_*[0-9]) echo "  https://antcat.org/protonyms/${g#link_}";; esac; done
+  read -r -p "These correct? Type yes to write the rest: " B
+  [ "$B" = yes ] || { echo "Stopped after the TEN groups. Files and the staging hold stay."; exit 0; }
+else
 read -r -p "Canary correct? Type yes to write the rest: " B
 [ "$B" = yes ] || { echo "Stopped after the canary. Files and the staging hold stay."; exit 0; }
+fi
 echo "===== 4. PRODUCTION REST (the canary group shows as held)";    remote $PR rest
 echo "===== 5. LOGS TO THE MAC"
 L=~/antcat/taxonworks_sync/etymology_write_logs; mkdir -p $L

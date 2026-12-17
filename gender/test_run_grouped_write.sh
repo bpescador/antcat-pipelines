@@ -32,4 +32,13 @@ step antcat-prod cleanup tagD; step antcat-staging cleanup tagD
 [ -z "$(ls -A $M/antcat-prod/tmp $M/antcat-staging/tmp | grep -v ':$' | grep .)" ] && ! ls $M/antcat-*/root/antcat-*-hold 2>/dev/null || { echo "FAIL: servers not clean"; exit 1; }
 echo "AntWeb chat: deploy" > $M/antcat-prod/root/antcat-prod-hold
 if MOCKHOST=antcat-prod MOCKT=$M/antcat-prod/tmp PATH=$M/bin:$PATH bash $M/remote_antcat-prod.sh holdcheck tagX x $R $S > /dev/null 2>&1; then echo "FAIL: foreign hold ignored"; exit 1; fi
+# the optional TEN step (17 Dec 2026): written between canary and rest, its env file removed by the cleanup
+rm -f $M/antcat-prod/root/antcat-prod-hold
+for h in antcat-staging antcat-prod; do echo rb > $M/$h/tmp/apply_grouped_changes.rb; echo "in tagT" > $M/$h/tmp/tagT.tsv; echo S=1 > $M/$h/tmp/tagT.env; echo ONLY=G > $M/$h/tmp/tagT.canary.env; done
+echo ONLY=G2,G3 > $M/antcat-prod/tmp/tagT.ten.env
+for s in "antcat-staging staging" "antcat-prod prodcheck" "antcat-prod canary" "antcat-prod ten" "antcat-prod rest" "antcat-prod logs" "antcat-staging logs" "antcat-prod cleanup" "antcat-staging cleanup"; do step $s tagT; done
+[ -z "$(ls -A $M/antcat-prod/tmp $M/antcat-staging/tmp | grep -v ':$' | grep .)" ] || { echo "FAIL: servers not clean after a TEN run"; exit 1; }
+rm -f $M/antcat-prod/tmp/tagU.ten.env; echo rb > $M/antcat-prod/tmp/apply_grouped_changes.rb
+if MOCKHOST=antcat-prod MOCKT=$M/antcat-prod/tmp PATH=$M/bin:$PATH bash $M/remote_antcat-prod.sh ten tagU x $R $S > /dev/null 2>&1; then echo "FAIL: ten ran without its env file"; exit 1; fi
+rm -f $M/antcat-prod/tmp/apply_grouped_changes.rb $M/antcat-prod/root/antcat-prod-hold
 echo "run_grouped_write remote steps: OK"
