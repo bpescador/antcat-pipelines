@@ -50,7 +50,10 @@ case $STEP in
     test "$(hostname)" = antcat-prod; grep -qxF "$W" $H
     printf '%s  %s\n' $RMD5 $D/attach.rb | md5sum -c
     chmod 644 $D/*; chmod 777 $D
-    DUMP=/var/backups/antcat-db/antcat-manual-pre-$TAG.sql.gz
+    # 17 Dec 2026: the dump is named for this script and the time; the same TAG used for a detach and an upload
+    # had made the upload's dump overwrite the detach's. A dump is never overwritten.
+    DUMP=/var/backups/antcat-db/antcat-manual-pre-detach-$TAG-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+    test ! -e $DUMP
     (umask 077 && docker exec antcat-db sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction antcat' 2>/dev/null | gzip > $DUMP)
     gzip -t $DUMP; ls -l $DUMP
     run -e MODE=check ;;
