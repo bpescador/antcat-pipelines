@@ -44,8 +44,10 @@ File.open(log_path, 'w') do |log|
           ['rejected', 'no such reference']
         elsif document.nil?
           ['held', 'the reference has no document (already removed)']
-        elsif document.id.to_s != document_id.to_s || document.file_file_name != name
-          ['rejected', "the reference's document is #{document.id} #{document.file_file_name}, not the one named"]
+        elsif document.id.to_s != document_id.to_s ||
+              (name.start_with?('url:') ? (document.file_file_name.present? || document.url.to_s != name.delete_prefix('url:')) : document.file_file_name != name)
+          # A link-only document (no file, only a url) is named in the manifest as url:<its url> (18 Dec 2026).
+          ['rejected', "the reference's document is #{document.id} #{document.file_file_name.presence || "url:#{document.url}"}, not the one named"]
         elsif MODE == 'check'
           ['would_remove', "document #{document.id} #{document.file_file_name}"]
         else
