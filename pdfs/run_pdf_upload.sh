@@ -37,7 +37,13 @@ tail -n +2 "$SRC/manifest.tsv" | while IFS=$'\t' read -r rid name sum bytes; do
   test "$(md5 -q "$SRC/$name")" = "$sum" || { echo "md5 differs or file missing: $name"; exit 1; }
 done
 echo "all $N files match"
-printf 'SUMMARY=PDF added from the AntWiki PDF collection (file confirmed by its title, author and page count; set %s)\n' "$TAG" > "$SRC/attach.env"
+# The edit summary on each reference's activity: PDF_SUMMARY if set (one line, no tab; ' (set TAG)' is added),
+# else the text of the first set. Added 17 Dec 2026: the fixed text named set antwiki1 for every set.
+DEFAULT_SUMMARY='PDF added from the AntWiki PDF collection (file confirmed by its title, author and page count)'
+S=${PDF_SUMMARY:-$DEFAULT_SUMMARY}
+case "$S" in *$'\t'*|*$'\n'*) echo "PDF_SUMMARY: one line, no tab"; exit 1;; esac
+printf 'SUMMARY=%s (set %s)\n' "$S" "$TAG" > "$SRC/attach.env"
+echo "edit summary: $S (set $TAG)"
 cp "$RB" "$SRC/attach.rb"
 
 remote() { # remote HOST STEP [ONLY]

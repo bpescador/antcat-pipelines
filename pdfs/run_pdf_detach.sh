@@ -19,7 +19,13 @@ N=$(($(wc -l < "$SRC/manifest.tsv") - 1)); BYTES=0
 CANARY=$(sed -n 2p "$SRC/manifest.tsv" | cut -f1)
 echo "runner $(basename "$RB") $RMD5; $N PDFs to take off; tag $TAG; first reference $CANARY"
 
-printf 'SUMMARY=PDF removed: the file put here on 7 Dec 2026 (set antwiki1) belongs to another reference or is only part of this work (set %s)\n' "$TAG" > "$SRC/attach.env"
+# The edit summary on each reference's activity: PDF_SUMMARY if set (one line, no tab; ' (set TAG)' is added),
+# else the text of the first set. Added 17 Dec 2026: the fixed text named set antwiki1 for every set.
+DEFAULT_SUMMARY='PDF removed: the file put here on 7 Dec 2026 (set antwiki1) belongs to another reference or is only part of this work'
+S=${PDF_SUMMARY:-$DEFAULT_SUMMARY}
+case "$S" in *$'\t'*|*$'\n'*) echo "PDF_SUMMARY: one line, no tab"; exit 1;; esac
+printf 'SUMMARY=%s (set %s)\n' "$S" "$TAG" > "$SRC/attach.env"
+echo "edit summary: $S (set $TAG)"
 cp "$RB" "$SRC/attach.rb"
 
 remote() { # remote HOST STEP [ONLY]
