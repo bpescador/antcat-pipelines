@@ -108,8 +108,12 @@ def usable_offsets(offsets):
     return out[:2]
 
 
+LIGATURES = str.maketrans({'œ': 'oe', 'Œ': 'Oe', 'æ': 'ae', 'Æ': 'Ae', 'ß': 'ss', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff'})
+
+
 def fold(s):
-    s = unicodedata.normalize('NFKD', s)
+    """lower case without accents; ligatures spelled out (Forel prints "Gœldii", Emery "cæspitum": 19 Dec 2026)"""
+    s = unicodedata.normalize('NFKD', s.translate(LIGATURES))
     return ''.join(c for c in s if not unicodedata.combining(c)).lower()
 
 
