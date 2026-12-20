@@ -151,6 +151,9 @@ class RefText:
         self.by_length = collections.defaultdict(list)
         for w in self.pages_of:
             self.by_length[len(w)].append(w)
+        # each page's letters run together: a name split at a line end ("Hypo- | pheidole"), by a column rule or
+        # by spaces in a text layer ("vanisp inus") is still found (19 Dec 2026)
+        self.joined = {i: re.sub(r'[^a-z]', '', fold(t)) for i, t in texts.items()}
 
     def epithet_pages(self, epithet):
         """-> {pdf page: 'exact' | 'fuzzy'}; fuzzy allows OCR errors (edit distance 1, or 2 from 10 letters)"""
@@ -158,6 +161,10 @@ class RefText:
         hits = {i: 'exact' for i in self.pages_of.get(e, ())}
         if hits:
             return hits
+        if len(e) >= 6:
+            hits = {i: 'joined' for i, j in self.joined.items() if e in j}
+            if hits:
+                return hits
         k = 2 if len(e) >= 10 else 1 if len(e) >= 6 else 0
         for n in range(len(e) - k, len(e) + k + 1) if k else ():
             for w in self.by_length.get(n, ()):
@@ -202,7 +209,7 @@ def locate(row, ref, offsets):
             res.update(pdf_page=page, confidence='A', match=hits[page])
             return res
         for near in (page + 1, page - 1):
-            if hits.get(near) == 'exact':                 # a fuzzy hit next door is too weak (Wheeler 1902:
+            if hits.get(near) in ('exact', 'joined'):                 # a fuzzy hit next door is too weak (Wheeler 1902:
                 res.update(pdf_page=near, confidence='B', match='exact')     # "Augusta" for augustae)
                 return res
     if not hits:

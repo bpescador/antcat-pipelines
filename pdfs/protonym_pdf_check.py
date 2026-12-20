@@ -208,7 +208,7 @@ def main():
             sref, _ = ref_text(sib)
             if sref is None:
                 continue
-            exact = [p for p, how in sref.epithet_pages(res['word']).items() if how == 'exact']
+            exact = [p for p, how in sref.epithet_pages(res['word']).items() if how in ('exact', 'joined')]
             if exact:
                 hits.append(f"{sib}:{keys.get(sib, '')}:p{','.join(map(str, sorted(exact)[:5]))}")
         res['siblings'] = '; '.join(hits)
