@@ -12,7 +12,8 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
   def run mode, rows
     File.write(input, ([%w[group kind record_id label field old new]] + rows).map { |r| r.join("\t") }.join("\n") + "\n")
     env = { 'MODE' => mode, 'INPUT' => input }
-    %w[TAXON_FIELD REFERENCE_FIELD HISTORY_ITEM_MOVE HISTORY_ITEM_DELETE HISTORY_ITEM_TAXT PROTONYM_DELETE TAXON_DELETE].each { |k| env["#{k}_SUMMARY"] = 'why' }
+    %w[TAXON_FIELD REFERENCE_FIELD HISTORY_ITEM_MOVE HISTORY_ITEM_DELETE HISTORY_ITEM_TAXT PROTONYM_DELETE TAXON_DELETE
+       TAXON_NAME TAXON_STATUS HISTORY_ITEM].each { |k| env["#{k}_SUMMARY"] = 'why' }
     env.each { |k, v| ENV[k] = v }
     out = StringIO.new
     old, $stdout = $stdout, out
@@ -127,6 +128,59 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
       expect(run('write', rows.reject { |r| r[1] == 'history_item_delete' })).to include 'still has taxa, history items'
       expect(misspelling.reload.protonym).to eq wrong
       expect(note.reload.protonym).to eq wrong
+    end
+  end
+
+  describe 'a homonym that is not one (Leptogenys brevinodis)' do
+    let(:senior) { create :species, name_string: 'Leptogenys intermedia' }
+    let(:replacement) { create :species, name_string: 'Leptogenys capensis' }
+    let(:homonym) { create :species, :homonym, name_string: 'Leptogenys brevinoda', homonym_replaced_by: replacement }
+
+    it 'taxon_status: saves status, current taxon and replacement together, after the name' do
+      name = ['L', 'taxon_name', homonym.id, 'Leptogenys brevinoda', 'name', 'Leptogenys brevinoda', 'Leptogenys brevinodis']
+      status = [['status', 'homonym', 'synonym'], ['homonym_replaced_by_id', replacement.id, ''], ['current_taxon_id', '', senior.id]]
+        .map { |change| ['L', 'taxon_status', homonym.id, 'Leptogenys brevinodis', *change] }
+      expect(run('write', [name] + status.first(1))).to match(/^  (held|error) L/)
+      expect(homonym.reload).to have_attributes(status: 'homonym', name_cache: 'Leptogenys brevinoda')
+
+      expect(run('check', [name] + status)).to include "  would_write detail #{homonym.id}: now synonym, current taxon Leptogenys intermedia"
+      expect(homonym.reload.status).to eq 'homonym'
+      expect(run('write', [name] + status)).to match(/^  written L/)
+      expect(homonym.reload).to have_attributes(status: 'synonym', homonym_replaced_by: nil, current_taxon: senior,
+        name_cache: 'Leptogenys brevinodis')
+    end
+
+    it 'history_item: changes type, reference and pages of one item together' do
+      item = create :history_item, :replacement_name_for, protonym: replacement.protonym, object_taxon: homonym
+      ref = create :article_reference
+      label = replacement.protonym.name.name
+      rows = [['type', 'ReplacementNameFor', 'UnnecessaryReplacementNameFor'], ['reference_id', '', ref.id], ['pages', '', '360']]
+        .map { |change| ['H', 'history_item', item.id, label, *change] }
+      out = run('write', rows)
+      expect(out).to match(/^  written H/)
+      expect(out).to match(/^  written detail #{item.id}: now reads: Unnecessary replacement name for .*360/)
+      expect(HistoryItem.find(item.id)).to have_attributes(type: 'UnnecessaryReplacementNameFor', reference_id: ref.id, pages: '360')
+      expect(run('write', rows)).to include 'type is "UnnecessaryReplacementNameFor", not "ReplacementNameFor"'
+    end
+
+    it 'history_item_create: adds items at the position given or last, and none twice' do
+      protonym = homonym.protonym
+      first = create :history_item, :taxt, protonym: protonym
+      ref = create :article_reference
+      label = protonym.name.name
+      synonymy = { object_protonym_id: senior.protonym_id, reference_id: ref.id, pages: '289' }.to_json
+      rows = [['C', 'history_item_create', protonym.id, label, 'Taxt', '', { taxt: '[A note.]', position: 1 }.to_json],
+              ['C', 'history_item_create', protonym.id, label, 'JuniorSynonymOf', '', synonymy]]
+      expect(run('check', rows)).to match(/^  would_write detail #{protonym.id}: created item .* at position 1: \[A note\.\] \| created item/)
+      expect(protonym.history_items.reload.to_a).to eq [first]
+      expect(run('write', rows)).to match(/^  written C/)
+      items = protonym.history_items.reload.sort_by(&:position)
+      expect(items.map { |i| [i.position, i.type] }).to eq [[1, 'Taxt'], [2, 'Taxt'], [3, 'JuniorSynonymOf']]
+      expect(items.second).to eq first
+      expect(items.last).to have_attributes(object_protonym_id: senior.protonym_id, reference_id: ref.id, pages: '289')
+      expect(run('write', rows.last(1))).to include 'an identical JuniorSynonymOf item exists'
+      expect(run('write', [rows.first[0..5] + ['{"rank":"x"}']])).to include 'new must be a JSON object'
+      expect(protonym.history_items.reload.size).to eq 3
     end
   end
 

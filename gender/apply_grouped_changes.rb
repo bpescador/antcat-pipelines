@@ -51,6 +51,18 @@
 #   kind protonym_delete record_id = protonym id; field name; old = its name, new empty. Only when no taxon, history
 #                     item, notes page or other record refers to it (after the group's other rows).
 #                     Deleted records are first written to /app/tmp/deleted_<kind>_<id>_<uuid>.json.
+#   Three kinds added 21 Dec 2026 by AntCat: Etymology and grammar (Brian's go) for Leptogenys brevinodis Forel, 1915,
+#   not a homonym of brevinoda Emery, 1914; folded in from its one-run copy (md5 b6912d8d). Not for automatic use:
+#   kind taxon_status record_id = taxon id; fields status, current_taxon_id, homonym_replaced_by_id; the rows of one
+#                     species-group taxon are saved together (AntCat validates the combination). label = the taxon's
+#                     name when the row is applied, that is after any taxon_name row of the group.
+#   kind history_item record_id = history_items id; fields type, reference_id, pages; the rows of one item are saved
+#                     together (ReplacementNameFor to UnnecessaryReplacementNameFor). label = its protonym's name.
+#   kind history_item_create record_id = protonym id; field = the new item's type (Taxt, JuniorSynonymOf or
+#                     SeniorSynonymOf); old empty; new = a JSON object with taxt, or object_protonym_id, reference_id
+#                     and pages, and optionally position (default last). label = the protonym's name. Held if an
+#                     identical item exists. Its summary is HISTORY_ITEM_CREATE_SUMMARY, else HISTORY_ITEM_SUMMARY.
+#                     To add a citation to a line that exists, use history_item_add.
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -86,7 +98,11 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'taxon_field' => %w[current_taxon_id subfamily_id original_combination protonym_id],
                 'reference_field' => %w[year year_suffix stated_year date],
                 'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt],
-                'protonym_delete' => %w[name] }.freeze
+                'protonym_delete' => %w[name],
+                'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id],
+                'history_item' => %w[type reference_id pages],
+                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf] }.freeze
+CREATE_KEYS = %w[taxt object_protonym_id reference_id pages position].freeze
 DELETE_KINDS = %w[history_item_delete protonym_delete].freeze
 REFERENCE_CACHES = %w[key_with_suffixed_year_cache plain_text_cache expanded_reference_cache].freeze
 # Lines a citation may be added to (history_item_add): the kinds that are a list of citations for one statement.
@@ -108,7 +124,9 @@ SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TA
             'history_item_add' => ENV['HISTORY_ITEM_ADD_SUMMARY'], 'taxon_field' => ENV['TAXON_FIELD_SUMMARY'],
             'reference_field' => ENV['REFERENCE_FIELD_SUMMARY'], 'history_item_move' => ENV['HISTORY_ITEM_MOVE_SUMMARY'],
             'history_item_delete' => ENV['HISTORY_ITEM_DELETE_SUMMARY'],
-            'protonym_delete' => ENV['PROTONYM_DELETE_SUMMARY'] }.freeze
+            'protonym_delete' => ENV['PROTONYM_DELETE_SUMMARY'], 'taxon_status' => ENV['TAXON_STATUS_SUMMARY'],
+            'history_item' => ENV['HISTORY_ITEM_SUMMARY'],
+            'history_item_create' => ENV['HISTORY_ITEM_CREATE_SUMMARY'] || ENV['HISTORY_ITEM_SUMMARY'] }.freeze
 SPECIES_GROUP_TYPES = %w[Species Subspecies Infrasubspecies].freeze
 HISTORICAL_STATUSES = [Status::OBSOLETE_COMBINATION, Status::UNAVAILABLE, Status::UNAVAILABLE_MISSPELLING].freeze
 
@@ -144,8 +162,8 @@ rows.select { |r| r['kind'] == 'history_item_add' }.each do |r|
   abort "history_item_add #{r['record_id']}: type #{spec['type']} not allowed" unless ADD_TYPES.include?(spec['type'])
   abort "history_item_add #{r['record_id']}: no pages" if spec['pages'].to_s.strip.empty?
 end
-# several citations may be added to one protonym: those rows differ in `new`
-dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field'], r['kind'] == 'history_item_add' ? r['new'] : nil] }
+# several citations or items may be added to one protonym: those rows differ in `new`
+dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field'], %w[history_item_add history_item_create].include?(r['kind']) ? r['new'] : nil] }
           .select { |_, v| v.size > 1 }.keys
 abort "Duplicate rows for #{dup.first.inspect}" if dup.any?
 groups = rows.group_by { |r| r['group'] }
@@ -291,6 +309,43 @@ groups.each do |group, grows|
         hi.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['history_item_taxt']).update_columns(automated_edit: true)
       end
 
+      grows.select { |r| r['kind'] == 'taxon_status' }.group_by { |r| r['record_id'].to_i }.each do |tid, trows|
+        taxon = Taxon.find_by(id: tid) or raise Reject, "taxon #{tid} not found"
+        raise Reject, "#{tid}: not a species-group taxon (#{taxon.type})" unless SPECIES_GROUP_TYPES.include?(taxon.type)
+        trows.each do |r|
+          raise Reject, "#{tid}: name differs (#{taxon.name.name} vs #{r['label']})" unless taxon.name.name == r['label']
+          raise Reject, "#{tid}: #{r['field']} is #{taxon[r['field']].inspect}, not #{r['old'].inspect}" unless same?(taxon[r['field']], r['old'])
+          if r['field'] != 'status' && !r['new'].empty?
+            raise Reject, "#{tid}: taxon #{r['new']} (#{r['field']}) not found" unless Taxon.exists?(id: r['new'].to_i)
+          end
+          taxon[r['field']] = blank_to_nil(r['new'])
+        end
+        fields = trows.map { |r| r['field'] }
+        check_save!(taxon, fields)
+        taxon.reload
+        trows.each do |r|
+          raise Reject, "#{tid}: stored #{r['field']} differs from the input" unless same?(taxon[r['field']], r['new'])
+        end
+        details[tid] = "now #{taxon.status}#{", current taxon #{taxon.current_taxon.name.name}" if taxon.current_taxon}"
+        taxon.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['taxon_status']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'history_item' }.group_by { |r| r['record_id'].to_i }.each do |hid, hrows|
+        hi = HistoryItem.find_by(id: hid) or raise Reject, "history item #{hid} not found"
+        hrows.each do |r|
+          raise Reject, "history item #{hid}: protonym is #{hi.protonym.name.name}, not #{r['label']}" unless hi.protonym.name.name == r['label']
+          raise Reject, "history item #{hid}: #{r['field']} is #{hi[r['field']].inspect}, not #{r['old'].inspect}" unless same?(hi[r['field']], r['old'])
+          hi[r['field']] = blank_to_nil(r['new'])
+        end
+        check_save!(hi, hrows.map { |r| r['field'] })
+        hi = HistoryItem.find(hid)
+        hrows.each do |r|
+          raise Reject, "history item #{hid}: stored #{r['field']} differs from the input" unless same?(hi[r['field']], r['new'])
+        end
+        details[hid] = "now reads: #{hi.to_taxt}"
+        hi.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['history_item']).update_columns(automated_edit: true)
+      end
+
       grows.select { |r| r['kind'] == 'history_item_add' }.group_by { |r| r['record_id'].to_i }.each do |pid, arows|
         p = Protonym.find_by(id: pid) or raise Reject, "protonym #{pid} not found"
         count_before = p.history_items.count
@@ -396,6 +451,29 @@ groups.each do |group, grows|
         details[hi.id] = 'deleted'
       end
 
+      grows.select { |r| r['kind'] == 'history_item_create' }.each do |r|
+        p = Protonym.find_by(id: r['record_id'].to_i) or raise Reject, "protonym #{r['record_id']} not found"
+        raise Reject, "#{p.id}: name differs (#{p.name.name} vs #{r['label']})" unless p.name.name == r['label']
+        raise Reject, "#{p.id}: a create row must have an empty old" unless r['old'].empty?
+        attrs = begin
+          JSON.parse(r['new'])
+        rescue JSON::ParserError => e
+          raise Reject, "#{p.id}: new is not JSON (#{e.message[0, 60]})"
+        end
+        raise Reject, "#{p.id}: new must be a JSON object with #{CREATE_KEYS.join(', ')}" unless attrs.is_a?(Hash) && (attrs.keys - CREATE_KEYS).empty?
+        same = { type: r['field'], taxt: attrs['taxt'], object_protonym_id: attrs['object_protonym_id'],
+                 reference_id: attrs['reference_id'], pages: attrs['pages'] }
+        raise Reject, "#{p.id}: an identical #{r['field']} item exists" if p.history_items.where(same).exists?
+        hi = p.history_items.new(attrs.merge('type' => r['field']))
+        raise Reject, "#{p.id}: new #{r['field']} item invalid: #{hi.errors.full_messages.join('; ')}" unless hi.valid?
+        hi.save!
+        hi = HistoryItem.find(hi.id)
+        positions = HistoryItem.where(protonym_id: p.id).pluck(:position)
+        raise Reject, "#{p.id}: positions not unique after the new item" unless positions.uniq.size == positions.size
+        details[p.id] = [details[p.id], "created item #{hi.id} at position #{hi.position}: #{hi.to_taxt}"].compact.join(' | ')
+        hi.create_activity(Activity::CREATE, bot, edit_summary: SUMMARY['history_item_create']).update_columns(automated_edit: true)
+      end
+
       grows.select { |r| r['kind'] == 'taxon_delete' }.each do |r|
         taxon = Taxon.find_by(id: r['record_id'].to_i) or raise Reject, "taxon #{r['record_id']} not found"
         raise Reject, "#{taxon.id}: status is #{taxon.status}, not #{r['old']}" unless taxon.status == r['old']
@@ -491,6 +569,9 @@ groups.each do |group, grows|
       .map { |v| v.to_s.gsub(/[\t\r\n]+/, ' ') }.join("\t")
   end
   puts "  #{result} #{group} (#{grows.size} rows) #{details[:held] || details[:error] || details[:genus]}"
+  # 21 Dec 2026: what each changed record reads afterwards, so that the dry run shows it (the lines carry the result
+  # word because run_grouped_write.sh prints only such lines).
+  details.each { |k, v| puts "  #{result} detail #{k}: #{v.to_s.gsub(/\s+/, ' ')}" unless %i[held error genus].include?(k) }
 end
 out.close
 stats.sort.each { |k, v| puts format('  groups %-20s %6d', k, v) }

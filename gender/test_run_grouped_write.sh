@@ -41,4 +41,8 @@ for s in "antcat-staging staging" "antcat-prod prodcheck" "antcat-prod canary" "
 rm -f $M/antcat-prod/tmp/tagU.ten.env; echo rb > $M/antcat-prod/tmp/apply_grouped_changes.rb
 if MOCKHOST=antcat-prod MOCKT=$M/antcat-prod/tmp PATH=$M/bin:$PATH bash $M/remote_antcat-prod.sh ten tagU x $R $S > /dev/null 2>&1; then echo "FAIL: ten ran without its env file"; exit 1; fi
 rm -f $M/antcat-prod/tmp/apply_grouped_changes.rb $M/antcat-prod/root/antcat-prod-hold
+# the output of a large set: 30 groups with their detail lines, never 15 groups because details were counted (21 Dec 2026)
+eval "$(grep '^short() ' run_grouped_write.sh)"
+G=$(for i in $(seq 1 40); do printf '  would_write g%s (1 rows) \n  would_write detail %s: reads so\n' $i $i; done; echo '  held g41 (1 rows) why'); O=$(echo "$G" | short)
+[ "$(echo "$O" | grep -c '^  would_write g')" = 30 ] && [ "$(echo "$O" | grep -c ' detail ')" = 30 ] && echo "$O" | grep -q '^  held g41' || { echo "FAIL: detail lines crowd out groups"; exit 1; }
 echo "run_grouped_write remote steps: OK"

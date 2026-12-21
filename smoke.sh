@@ -64,6 +64,9 @@ grep -q "already cites reference" gender/apply_grouped_changes.rb && grep -q "no
 grep -q 'no taxon of the group moves between these protonyms' gender/apply_grouped_changes.rb && grep -q 'original combinations after the group, not 1' gender/apply_grouped_changes.rb \
   && grep -q 'not the subfamily of its genus' gender/apply_grouped_changes.rb && grep -q 'deleted_protonym_' gender/run_grouped_write.sh \
   || { echo "TRIPWIRE: apply_grouped_changes.rb field kinds of 21 Dec 2026 lost a safeguard"; fail=1; }
+grep -q 'item exists" if p.history_items.where(same)' gender/apply_grouped_changes.rb && grep -q 'positions not unique after the new item' gender/apply_grouped_changes.rb \
+  && grep -q "'taxon_status' => ENV" gender/apply_grouped_changes.rb && grep -q '#{result} detail #{k}' gender/apply_grouped_changes.rb \
+  || { echo "TRIPWIRE: apply_grouped_changes.rb lost a history or status kind of 21 Dec 2026, a safeguard, or the detail lines"; fail=1; }
 # part of speech (2026-11-12): TW's three-form rule ported; the genus-gender check catches calvus
 PYTHONPATH=gender python3 - <<'PY' 2>/dev/null || { echo "TRIPWIRE: gender/propose_part_of_speech.py rules regressed"; fail=1; }
 from propose_part_of_speech import predict_three_forms as F, classify as C

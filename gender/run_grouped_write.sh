@@ -64,7 +64,8 @@ hold() { hostvars
 sethold() { hold; grep -qxF "$W" $H 2>/dev/null || echo "$W" >> $H; }
 dropold() { hostvars; grep -vxF "$W" $H > $H.new || true; if [ -s $H.new ]; then mv $H.new $H; else rm -f $H.new; rm -v $H; fi; }
 # a large set prints its first 30 written groups, then every held or error line and the totals (27 Nov 2026: 10,759 groups)
-short() { awk '/^  (written|would_write) /{n++; if (n<=30) print; else if (n==31) print "  ... (written groups after the first 30 not shown; totals below)"; next} {print}'; }
+# the "detail" lines (21 Dec 2026: what a record reads afterwards) follow their group and are not counted as groups
+short() { awk '/^  (written|would_write) detail /{if (n<=30) print; next} /^  (written|would_write) /{n++; if (n<=30) print; else if (n==31) print "  ... (written groups after the first 30 not shown; totals below)"; next} {print}'; }
 verify() { printf '%s  %s\n' $RMD5 apply_grouped_changes.rb $IMD5 $TAG.tsv $SMD5 $TAG.env | md5sum -c; chmod 644 apply_grouped_changes.rb $TAG.tsv $TAG.env $TAG.canary.env; [ ! -f $TAG.ten.env ] || chmod 644 $TAG.ten.env; }
 case $STEP in
   holdcheck) hold; echo "$(hostname): free or held by this tag" ;;
