@@ -41,7 +41,8 @@
 #                     subfamily_id: only to the subfamily of the taxon's genus;
 #                     original_combination: true or false; its protonym must have exactly one original combination after
 #                       the group;
-#                     protonym_id: only for an unavailable misspelling, to the protonym of its current taxon.
+#                     protonym_id: only for an unavailable misspelling, to the protonym of its current taxon; if it is flagged
+#                       as original combination, give an original_combination row (true to false) too.
 #   kind reference_field record_id = reference id; label = its key; field year, year_suffix, stated_year or date; the
 #                     rows of one reference are saved together and its key is made again; held if the new key is taken.
 #   kind history_item_move record_id = history_items id; field protonym_id; label = the old protonym's name. Only
@@ -340,7 +341,8 @@ groups.each do |group, grows|
         trows.each { |r| raise Reject, "#{tid}: stored #{r['field']} differs" unless same?(taxon[r['field']], r['new']) }
         taxon.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['taxon_field']).update_columns(automated_edit: true)
       end
-      grows.select { |r| r['kind'] == 'taxon_field' && r['field'] == 'original_combination' }.each do |r|
+      # protonym_id too: on 21 Dec 2026 Eciton raptor kept its flag when it moved to the protonym of Eciton rapax
+      grows.select { |r| r['kind'] == 'taxon_field' && %w[original_combination protonym_id].include?(r['field']) }.each do |r|
         pid = Taxon.find(r['record_id'].to_i).protonym_id
         count = Taxon.where(protonym_id: pid, original_combination: true).count
         raise Reject, "protonym #{pid}: #{count} original combinations after the group, not 1" unless count == 1

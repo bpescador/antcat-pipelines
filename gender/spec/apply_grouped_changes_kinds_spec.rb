@@ -115,6 +115,14 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
       expect(DatabaseScripts::ProtonymsWithoutATerminalTaxon.new.results.to_a).to eq []
     end
 
+    it 'is held when the misspelling brings a second original combination' do
+      misspelling.update!(original_combination: true)
+      expect(run('write', rows)).to include '2 original combinations'
+      expect(misspelling.reload.protonym).to eq wrong
+      flag = ['R', 'taxon_field', misspelling.id, 'Eciton raptor', 'original_combination', 'true', 'false']
+      expect(run('write', [flag] + rows)).to match(/^  written R/)
+    end
+
     it 'keeps everything when the protonym still has an item' do
       expect(run('write', rows.reject { |r| r[1] == 'history_item_delete' })).to include 'still has taxa, history items'
       expect(misspelling.reload.protonym).to eq wrong
