@@ -34,6 +34,22 @@
 #                     from the line and goes after the line's last citation that is not newer (the page shows a
 #                     line's citations by date). Approved 6 Dec 2026 (Brian) for NGC citations AntCat lacks
 #                     (bolton/compare_history.py, bolton/history_write_set.py).
+#   Five kinds added 21 Dec 2026 (Brian's go) for the regression tests of antcat.org/database_scripts:
+#   kind taxon_field  record_id = taxon id; label = its name; field one of
+#                     current_taxon_id: only for an obsolete combination, to a taxon of the same protonym that is not
+#                       itself an obsolete combination or misspelling;
+#                     subfamily_id: only to the subfamily of the taxon's genus;
+#                     original_combination: true or false; its protonym must have exactly one original combination after
+#                       the group;
+#                     protonym_id: only for an unavailable misspelling, to the protonym of its current taxon.
+#   kind reference_field record_id = reference id; label = its key; field year, year_suffix, stated_year or date; the
+#                     rows of one reference are saved together and its key is made again; held if the new key is taken.
+#   kind history_item_move record_id = history_items id; field protonym_id; label = the old protonym's name. Only
+#                     together with a taxon_field protonym_id row between the same two protonyms. Goes last on the page.
+#   kind history_item_delete record_id = history_items id; field taxt; old = the exact text, new empty; label as above.
+#   kind protonym_delete record_id = protonym id; field name; old = its name, new empty. Only when no taxon, history
+#                     item, notes page or other record refers to it (after the group's other rows).
+#                     Deleted records are first written to /app/tmp/deleted_<kind>_<id>_<uuid>.json.
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -65,7 +81,13 @@ ONLY = ENV['ONLY']&.split(',')&.map(&:strip)
 INPUT_COLUMNS = %w[group kind record_id label field old new].freeze
 KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_delete' => %w[status],
                 'type_name_taxon' => %w[taxon_id], 'history_item_taxt' => %w[taxt],
-                'history_item_add' => %w[citation] }.freeze
+                'history_item_add' => %w[citation],
+                'taxon_field' => %w[current_taxon_id subfamily_id original_combination protonym_id],
+                'reference_field' => %w[year year_suffix stated_year date],
+                'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt],
+                'protonym_delete' => %w[name] }.freeze
+DELETE_KINDS = %w[history_item_delete protonym_delete].freeze
+REFERENCE_CACHES = %w[key_with_suffixed_year_cache plain_text_cache expanded_reference_cache].freeze
 # Lines a citation may be added to (history_item_add): the kinds that are a list of citations for one statement.
 ADD_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn
                UnavailableInfrasubspecificName DeclaredUnavailableInfrasubspecificName].freeze
@@ -82,7 +104,10 @@ PROTONYM_FIELDS = %w[gender_agreement_type part_of_speech_basis interpretation_s
 SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TAXON_NAME_SUMMARY'],
             'protonym' => ENV['PROTONYM_SUMMARY'], 'taxon_delete' => ENV['TAXON_DELETE_SUMMARY'],
             'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'],
-            'history_item_add' => ENV['HISTORY_ITEM_ADD_SUMMARY'] }.freeze
+            'history_item_add' => ENV['HISTORY_ITEM_ADD_SUMMARY'], 'taxon_field' => ENV['TAXON_FIELD_SUMMARY'],
+            'reference_field' => ENV['REFERENCE_FIELD_SUMMARY'], 'history_item_move' => ENV['HISTORY_ITEM_MOVE_SUMMARY'],
+            'history_item_delete' => ENV['HISTORY_ITEM_DELETE_SUMMARY'],
+            'protonym_delete' => ENV['PROTONYM_DELETE_SUMMARY'] }.freeze
 SPECIES_GROUP_TYPES = %w[Species Subspecies Infrasubspecies].freeze
 HISTORICAL_STATUSES = [Status::OBSOLETE_COMBINATION, Status::UNAVAILABLE, Status::UNAVAILABLE_MISSPELLING].freeze
 
@@ -106,6 +131,8 @@ rows.each do |r|
   abort "Unknown gender #{r['new']}" if r['kind'] == 'name_gender' && !Name::GENDERS.include?(r['new'])
   abort "A delete row must have old 'unavailable misspelling' and an empty new" if r['kind'] == 'taxon_delete' &&
     (r['old'] != Status::UNAVAILABLE_MISSPELLING || !r['new'].empty?)
+  abort "A #{r['kind']} row must have an old value and an empty new" if DELETE_KINDS.include?(r['kind']) &&
+    (r['old'].empty? || !r['new'].empty?)
   abort "Derivation with markup other than <i>: #{r['record_id']}" if r['field'] == 'etymology_derivation' &&
                                                                       r['new'].gsub(%r{</?i>}, '').match?(/[<>]/)
 end
@@ -148,6 +175,30 @@ end
 def ending_disagrees?(epithet, gender)
   wrong = { 'masculine' => %w[a um], 'feminine' => %w[us um], 'neuter' => %w[us a] }[gender] || []
   wrong.any? { |ending| epithet.to_s.end_with?(ending) }
+end
+
+# The restrictions of a taxon_field row (see the header); raises Reject.
+def check_taxon_field!(taxon, field, new)
+  case field
+  when 'current_taxon_id'
+    to = Taxon.find_by(id: new.to_i) or raise Reject, "taxon #{new} not found"
+    raise Reject, "#{taxon.id}: is #{taxon.status}, not an obsolete combination" unless taxon.status == Status::OBSOLETE_COMBINATION
+    raise Reject, "#{taxon.id}: taxon #{to.id} has another protonym" unless to.protonym_id == taxon.protonym_id
+    raise Reject, "#{taxon.id}: taxon #{to.id} is #{to.status}" if Status::PASS_THROUGH_NAMES.include?(to.status)
+  when 'subfamily_id'
+    genus = taxon.respond_to?(:genus) && taxon.genus
+    raise Reject, "#{taxon.id}: not the subfamily of its genus" unless genus && genus.subfamily_id.to_s == new
+  when 'original_combination'
+    raise Reject, "#{taxon.id}: original_combination must be true or false" unless %w[true false].include?(new)
+  when 'protonym_id'
+    raise Reject, "#{taxon.id}: is #{taxon.status}, not a misspelling" unless taxon.status == Status::UNAVAILABLE_MISSPELLING
+    raise Reject, "#{taxon.id}: not the protonym of its current taxon" unless taxon.current_taxon&.protonym_id.to_s == new
+  end
+end
+
+def save_deleted!(kind, record, name, uuid)
+  File.write(Rails.root.join('tmp', "deleted_#{kind}_#{record.id}_#{uuid}.json").to_s,
+             JSON.pretty_generate({ record: record.attributes, name: name }))
 end
 
 def tidied_notes(record)
@@ -276,6 +327,73 @@ groups.each do |group, grows|
         details[pid] = added.join('; ')
       end
 
+      grows.select { |r| r['kind'] == 'taxon_field' }.group_by { |r| r['record_id'].to_i }.each do |tid, trows|
+        taxon = Taxon.find_by(id: tid) or raise Reject, "taxon #{tid} not found"
+        trows.each do |r|
+          raise Reject, "#{tid}: name differs (#{taxon.name.name} vs #{r['label']})" unless taxon.name.name == r['label']
+          raise Reject, "#{tid}: #{r['field']} is #{taxon[r['field']].inspect}, not #{r['old']}" unless same?(taxon[r['field']], r['old'])
+          check_taxon_field!(taxon, r['field'], r['new'])
+        end
+        trows.each { |r| taxon[r['field']] = r['new'] }
+        check_save!(taxon, trows.map { |r| r['field'] })
+        taxon = Taxon.find(tid)
+        trows.each { |r| raise Reject, "#{tid}: stored #{r['field']} differs" unless same?(taxon[r['field']], r['new']) }
+        taxon.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['taxon_field']).update_columns(automated_edit: true)
+      end
+      grows.select { |r| r['kind'] == 'taxon_field' && r['field'] == 'original_combination' }.each do |r|
+        pid = Taxon.find(r['record_id'].to_i).protonym_id
+        count = Taxon.where(protonym_id: pid, original_combination: true).count
+        raise Reject, "protonym #{pid}: #{count} original combinations after the group, not 1" unless count == 1
+      end
+
+      grows.select { |r| r['kind'] == 'reference_field' }.group_by { |r| r['record_id'].to_i }.each do |rid, rrows|
+        ref = Reference.find_by(id: rid) or raise Reject, "reference #{rid} not found"
+        key = ref.key_with_suffixed_year_cache
+        rrows.each do |r|
+          raise Reject, "reference #{rid}: key is #{key}, not #{r['label']}" unless key == r['label']
+          raise Reject, "reference #{rid}: #{r['field']} is #{ref[r['field']].inspect}, not #{r['old']}" unless same?(ref[r['field']], r['old'])
+          ref[r['field']] = blank_to_nil(r['new'])
+        end
+        ref.refresh_key_with_suffixed_year_cache
+        new_key = ref.key_with_suffixed_year_cache
+        taken = Reference.where(key_with_suffixed_year_cache: new_key).where.not(id: rid).pluck(:id)
+        raise Reject, "reference #{rid}: key #{new_key} is taken by #{taken.join(', ')}" if new_key != key && taken.any?
+        check_save!(ref, rrows.map { |r| r['field'] }, REFERENCE_CACHES)
+        ref = Reference.find(rid)
+        rrows.each { |r| raise Reject, "reference #{rid}: stored #{r['field']} differs" unless same?(ref[r['field']], r['new']) }
+        raise Reject, "reference #{rid}: stored key differs" unless ref.key_with_suffixed_year_cache == new_key
+        details[rid] = "key #{key} -> #{new_key}" if new_key != key
+        ref.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['reference_field']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'history_item_move' }.each do |r|
+        hi = HistoryItem.find_by(id: r['record_id'].to_i) or raise Reject, "history item #{r['record_id']} not found"
+        raise Reject, "history item #{hi.id}: protonym is #{hi.protonym.name.name}, not #{r['label']}" unless hi.protonym.name.name == r['label']
+        raise Reject, "history item #{hi.id}: protonym is #{hi.protonym_id}, not #{r['old']}" unless same?(hi.protonym_id, r['old'])
+        unless grows.any? { |t| t['kind'] == 'taxon_field' && t['field'] == 'protonym_id' && t.values_at('old', 'new') == r.values_at('old', 'new') }
+          raise Reject, "history item #{hi.id}: no taxon of the group moves between these protonyms"
+        end
+        hi.protonym_id = r['new'].to_i
+        check_save!(hi, %w[protonym_id], %w[position])
+        hi = HistoryItem.find(hi.id)
+        raise Reject, "history item #{hi.id}: stored protonym differs" unless same?(hi.protonym_id, r['new'])
+        positions = HistoryItem.where(protonym_id: hi.protonym_id).pluck(:position)
+        raise Reject, "protonym #{hi.protonym_id}: positions not unique after the move" unless positions.uniq.size == positions.size
+        raise Reject, "history item #{hi.id}: not last on the page" unless hi.position == positions.max
+        details[hi.id] = "now on protonym #{hi.protonym_id} at #{hi.position}"
+        hi.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['history_item_move']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'history_item_delete' }.each do |r|
+        hi = HistoryItem.find_by(id: r['record_id'].to_i) or raise Reject, "history item #{r['record_id']} not found"
+        raise Reject, "history item #{hi.id}: protonym is #{hi.protonym.name.name}, not #{r['label']}" unless hi.protonym.name.name == r['label']
+        raise Reject, "history item #{hi.id}: taxt is not the expected old value" unless same?(hi.taxt, r['old'])
+        save_deleted!('history_item', hi, hi.protonym.name.name, uuid)
+        hi.destroy!
+        hi.create_activity(Activity::DESTROY, bot, edit_summary: SUMMARY['history_item_delete']).update_columns(automated_edit: true)
+        details[hi.id] = 'deleted'
+      end
+
       grows.select { |r| r['kind'] == 'taxon_delete' }.each do |r|
         taxon = Taxon.find_by(id: r['record_id'].to_i) or raise Reject, "taxon #{r['record_id']} not found"
         raise Reject, "#{taxon.id}: status is #{taxon.status}, not #{r['old']}" unless taxon.status == r['old']
@@ -307,6 +425,18 @@ groups.each do |group, grows|
         end
         details[pid] = 'notes_taxt: whitespace tidied by the save' if tidied.any?
         p.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['protonym']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'protonym_delete' }.each do |r|
+        p = Protonym.find_by(id: r['record_id'].to_i) or raise Reject, "protonym #{r['record_id']} not found"
+        raise Reject, "#{p.id}: name differs (#{p.name.name})" unless [r['label'], r['old']].uniq == [p.name.name]
+        raise Reject, "#{p.id}: still has taxa, history items or a notes page" if p.taxa.exists? || p.history_items.exists? || p.notes_page
+        raise Reject, "#{p.id}: other records refer to it" if Protonyms::WhatLinksHere.new(p).any?
+        save_deleted!('protonym', p, p.name.attributes.merge('authorship' => p.authorship.attributes), uuid)
+        raise Reject, "#{p.id}: destroy failed: #{p.errors.full_messages.join('; ')}" unless p.destroy
+        raise Reject, "#{p.id}: still present after destroy" if Protonym.exists?(p.id)
+        p.create_activity(Activity::DESTROY, bot, edit_summary: SUMMARY['protonym_delete']).update_columns(automated_edit: true)
+        details[p.id] = 'deleted'
       end
 
       genera.each do |g|

@@ -53,7 +53,7 @@ STEP=$1; TAG=$2; IMD5=$3; RMD5=$4; SMD5=$5; T=/var/www/antcat-2/tmp; cd $T
 run() { docker exec -u antcat -w /app -e RAILS_ENV=production -e INPUT=/app/tmp/$TAG.tsv --env-file $T/$TAG.env "$@" antcat-app bundle exec rails runner tmp/apply_grouped_changes.rb 2>&1 | grep -v DEBUG > $TAG.out
   grep -E "held|error|groups|written|would_write|Wrote" $TAG.out | short
   for u in $(sed -n 's|^Wrote /app/tmp/apply_grouped_changes_[a-z]*_\([0-9a-f-]*\)\.tsv$|\1|p' $TAG.out); do
-    ls apply_grouped_changes_*_$u.tsv deleted_taxon_*_$u.json type_name_*_$u.json 2>/dev/null >> $TAG.files || true
+    ls apply_grouped_changes_*_$u.tsv deleted_taxon_*_$u.json deleted_protonym_*_$u.json deleted_history_item_*_$u.json type_name_*_$u.json 2>/dev/null >> $TAG.files || true
   done; rm -f $TAG.out; }
 # The hold of this server; refuse if someone else holds it.
 hostvars() { case "$(hostname)" in antcat-staging) H=/root/antcat-staging-hold;; antcat-prod) H=/root/antcat-prod-hold;; *) echo "unknown host"; exit 1;; esac
