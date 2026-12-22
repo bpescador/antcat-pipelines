@@ -184,6 +184,43 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
     end
   end
 
+  describe 'structured homonymy items (22 Dec 2026)' do
+    let(:senior) { create :species, name_string: 'Leptogenys sulcinoda' }
+    let(:taxon) { create :species, name_string: 'Leptogenys sulcinodis', unresolved_homonym: true }
+    let(:label) { taxon.protonym.name.name }
+    let(:item) { create :history_item, :junior_secondary_homonym_of, protonym: taxon.protonym, object_taxon: senior }
+
+    def old_value hi, **change
+      { type: hi.type, subtype: hi.subtype, object_protonym_id: hi.object_protonym_id, object_taxon_id: hi.object_taxon_id,
+        reference_id: hi.reference_id, pages: hi.pages }.merge(change).map { |k, v| "#{k}=#{v}" }.join(';')
+    end
+
+    it 'deletes the item only when every part is as given' do
+      row = ->(old) { [['S', 'history_item_delete', item.id, label, 'structured', old, '']] }
+      expect(run('write', row.call(old_value(item, object_taxon_id: taxon.id)))).to include 'held'
+      expect(run('check', row.call(old_value(item)))).to match(/^  would_write detail #{item.id}: deleted: .*secondary homonym/)
+      expect(HistoryItem.exists?(item.id)).to eq true
+      expect(run('write', row.call(old_value(item)))).to match(/^  written S/)
+      expect(HistoryItem.exists?(item.id)).to eq false
+    end
+
+    it 'does not delete an item of another type' do
+      other = create :history_item, :replacement_name_for, protonym: taxon.protonym, object_taxon: senior
+      expect(run('write', [['S', 'history_item_delete', other.id, label, 'structured', old_value(other), '']])).to include 'is not deleted here'
+      expect(HistoryItem.exists?(other.id)).to eq true
+    end
+
+    it 'clears the unresolved homonym flag and creates an unnecessary replacement name' do
+      spec = { object_taxon_id: senior.id, position: 1 }.to_json
+      rows = [['S', 'taxon_status', taxon.id, taxon.name_cache, 'unresolved_homonym', 'true', 'false'],
+              ['S', 'history_item_create', taxon.protonym_id, label, 'UnnecessaryReplacementNameFor', '', spec]]
+      expect(run('write', rows)).to match(/^  written S/)
+      expect(taxon.reload.unresolved_homonym).to eq false
+      expect(taxon.protonym.history_items.reload.first).to have_attributes(type: 'UnnecessaryReplacementNameFor', object_taxon_id: senior.id)
+      expect(run('write', rows.last(1))).to include 'an identical UnnecessaryReplacementNameFor item exists'
+    end
+  end
+
   it 'rewords the item and deletes the duplicate record (existing kinds)' do
     kept = create :species, :original_combination
     copy = create :species, :unavailable_misspelling, protonym: kept.protonym, current_taxon: kept

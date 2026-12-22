@@ -63,6 +63,12 @@
 #                     and pages, and optionally position (default last). label = the protonym's name. Held if an
 #                     identical item exists. Its summary is HISTORY_ITEM_CREATE_SUMMARY, else HISTORY_ITEM_SUMMARY.
 #                     To add a citation to a line that exists, use history_item_add.
+#   Added 22 Dec 2026 by AntCat: Etymology and grammar (Brian's decisions on the homonym sheet of 22 Dec):
+#   kind history_item_delete with field structured: a homonymy item, which has no text. old = every part of the item:
+#                     "type=T;subtype=S;object_protonym_id=P;object_taxon_id=X;reference_id=R;pages=N" (empty parts
+#                     kept); T is in DELETE_STRUCTURED_TYPES. Held unless all six parts are as stored and it has no taxt.
+#   kind history_item_create also makes UnnecessaryReplacementNameFor (object_taxon_id; reference_id and pages optional).
+#   kind taxon_status also takes unresolved_homonym (true or false).
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -97,12 +103,14 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'history_item_add' => %w[citation],
                 'taxon_field' => %w[current_taxon_id subfamily_id original_combination protonym_id],
                 'reference_field' => %w[year year_suffix stated_year date],
-                'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt],
+                'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt structured],
                 'protonym_delete' => %w[name],
-                'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id],
+                'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id unresolved_homonym],
                 'history_item' => %w[type reference_id pages],
-                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf] }.freeze
-CREATE_KEYS = %w[taxt object_protonym_id reference_id pages position].freeze
+                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor] }.freeze
+CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position].freeze
+STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
+DELETE_STRUCTURED_TYPES = %w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy].freeze
 DELETE_KINDS = %w[history_item_delete protonym_delete].freeze
 REFERENCE_CACHES = %w[key_with_suffixed_year_cache plain_text_cache expanded_reference_cache].freeze
 # Lines a citation may be added to (history_item_add): the kinds that are a list of citations for one statement.
@@ -315,7 +323,9 @@ groups.each do |group, grows|
         trows.each do |r|
           raise Reject, "#{tid}: name differs (#{taxon.name.name} vs #{r['label']})" unless taxon.name.name == r['label']
           raise Reject, "#{tid}: #{r['field']} is #{taxon[r['field']].inspect}, not #{r['old'].inspect}" unless same?(taxon[r['field']], r['old'])
-          if r['field'] != 'status' && !r['new'].empty?
+          if r['field'] == 'unresolved_homonym'
+            raise Reject, "#{tid}: unresolved_homonym must be true or false" unless %w[true false].include?(r['new'])
+          elsif r['field'] != 'status' && !r['new'].empty?
             raise Reject, "#{tid}: taxon #{r['new']} (#{r['field']}) not found" unless Taxon.exists?(id: r['new'].to_i)
           end
           taxon[r['field']] = blank_to_nil(r['new'])
@@ -444,11 +454,18 @@ groups.each do |group, grows|
       grows.select { |r| r['kind'] == 'history_item_delete' }.each do |r|
         hi = HistoryItem.find_by(id: r['record_id'].to_i) or raise Reject, "history item #{r['record_id']} not found"
         raise Reject, "history item #{hi.id}: protonym is #{hi.protonym.name.name}, not #{r['label']}" unless hi.protonym.name.name == r['label']
-        raise Reject, "history item #{hi.id}: taxt is not the expected old value" unless same?(hi.taxt, r['old'])
+        if r['field'] == 'structured'
+          stored = STRUCTURED_KEYS.map { |key| "#{key}=#{hi[key]}" }.join(';')
+          raise Reject, "history item #{hi.id}: is #{stored}, not #{r['old']}" unless stored == r['old']
+          raise Reject, "history item #{hi.id}: a #{hi.type} item is not deleted here" unless DELETE_STRUCTURED_TYPES.include?(hi.type)
+          raise Reject, "history item #{hi.id}: has taxt" if hi.taxt.present?
+        else
+          raise Reject, "history item #{hi.id}: taxt is not the expected old value" unless same?(hi.taxt, r['old'])
+        end
+        details[hi.id] = "deleted: #{hi.to_taxt}"
         save_deleted!('history_item', hi, hi.protonym.name.name, uuid)
         hi.destroy!
         hi.create_activity(Activity::DESTROY, bot, edit_summary: SUMMARY['history_item_delete']).update_columns(automated_edit: true)
-        details[hi.id] = 'deleted'
       end
 
       grows.select { |r| r['kind'] == 'history_item_create' }.each do |r|
@@ -462,7 +479,7 @@ groups.each do |group, grows|
         end
         raise Reject, "#{p.id}: new must be a JSON object with #{CREATE_KEYS.join(', ')}" unless attrs.is_a?(Hash) && (attrs.keys - CREATE_KEYS).empty?
         same = { type: r['field'], taxt: attrs['taxt'], object_protonym_id: attrs['object_protonym_id'],
-                 reference_id: attrs['reference_id'], pages: attrs['pages'] }
+                 object_taxon_id: attrs['object_taxon_id'], reference_id: attrs['reference_id'], pages: attrs['pages'] }
         raise Reject, "#{p.id}: an identical #{r['field']} item exists" if p.history_items.where(same).exists?
         hi = p.history_items.new(attrs.merge('type' => r['field']))
         raise Reject, "#{p.id}: new #{r['field']} item invalid: #{hi.errors.full_messages.join('; ')}" unless hi.valid?
