@@ -75,6 +75,12 @@ tesseract on the weak ones, and lists the pages that must be read from the image
 library is not changed. Rules, status words and output files are in its docstring. Run `pdfs/protonym_pdf_check.py`
 first: it says which PDF page each name is on, and those numbers move when a PDF is replaced.
 
+## Where every name is
+
+`name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
+been read), or why not yet. Work that quotes the original description (types, etymology) uses confirmed names only,
+and does not quote a page whose `page_text` is `weak`. The states and the evidence are in its docstring.
+
 ## Fetching the PDFs from AntCat
 
 `pdfs/stream_reference_pdfs.rb` (on antcat-prod, read only) sends the PDFs of a list of reference ids from
