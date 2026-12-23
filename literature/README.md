@@ -68,6 +68,13 @@ A page's text comes from the PDF's text layer, else an existing OCR file (`<ref_
 numbers, languages in `languages.tsv`), else new OCR with `--ocr`. Pages with none are recorded as missing; a
 later run fills them and keeps everything already done. Re-adding a reference is safe.
 
+## Checking and repairing the text of the description pages
+
+`page_quality.py` scores the page of every original description (and the page after it), tries repairs with
+tesseract on the weak ones, and lists the pages that must be read from the image. It writes only to `--out`; the
+library is not changed. Rules, status words and output files are in its docstring. Run `pdfs/protonym_pdf_check.py`
+first: it says which PDF page each name is on, and those numbers move when a PDF is replaced.
+
 ## Fetching the PDFs from AntCat
 
 `pdfs/stream_reference_pdfs.rb` (on antcat-prod, read only) sends the PDFs of a list of reference ids from
