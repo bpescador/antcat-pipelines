@@ -139,12 +139,17 @@ python3 literature/build_library.py --library ~/antcat/literature --pdf-dir ~/an
 
 | Pages | Engine | Before | After |
 |---|---|---|---|
-| Chinese, Japanese | `ocr_cjk.py` (RapidOCR 1.x, `rapidocr_onnxruntime`); it runs Latin names together, so the spaces come back from the Tesseract text | 17% | 2% |
+| Chinese, Japanese | `ocr_cjk.py` (RapidOCR 1.x, `rapidocr_onnxruntime`); Latin words come from the Tesseract text of the page (`--latin-from`) | 17% | 2% |
 | Russian | Tesseract, tessdata_best `script/Cyrillic+rus+lat` | 47% | 3% |
 | Latin script | Tesseract, tessdata_best in the language of the page (`ces` for Czech, `lat` for Latin); the version with most known words wins | 5.4% | 3.9% |
 
 The Fraktur model `deu_latf` scored better than what we had on only 2 of 37 old German pages. Species names stay the weak
-spot: compare a name with AntCat's spelling, never take it from OCR.
+spot: compare a name with AntCat's spelling, never take it from OCR. `add_confirmed_names.py` puts the right name of
+the ledger into the search index (not into the page file) where the text has it wrong.
+
+**Two columns.** `build_library.py` takes a PDF's text layer with `pdftotext -layout`, which reads across both columns,
+so a sentence is broken by the other column. For 1,999 pages the layer was taken again without `-layout` (24 Dec 2026):
+same letters, right order.
 
 ## The index database
 

@@ -38,6 +38,8 @@ from page_locator import edit_distance_le, NEW_SPECIES_RE  # noqa: E402
 csv.field_size_limit(sys.maxsize)
 LIG = str.maketrans({'œ': 'oe', 'Œ': 'Oe', 'æ': 'ae', 'Æ': 'Ae', 'ß': 'ss', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ſ': 's', 'ø': 'o', 'ł': 'l'})
 ROMAN = re.compile(r'(?=[ivxlcdm])(m{0,3})(cm|cd|d?c{0,4})(xc|xl|l?x{0,4})(ix|iv|v?i{0,4})$')
+# rows that add_confirmed_names.py puts into the search index: our words, never evidence
+MARK = '[AntCat names located on this page by the name ledger'
 FIELDS = ['protonym_id', 'name', 'word', 'ref_id', 'ref_key', 'cited_pages', 'pdf_ref_id', 'state', 'pdf_page',
           'expected_pdf_pages', 'page_evidence', 'context', 'page_text', 'other_pages', 'note']
 
@@ -307,9 +309,17 @@ def main():
         for r, res in ledger_for_pdf(by_pdf[ref], texts, quality[ref], n_pages[ref], pagination):
             out[r['protonym_id']] = res
 
-    # the text of every page once, in the order it was stored; a PDF's pages are stored together
+    # the text of every page once, a PDF's pages together (a corrected page is stored at the end of the index)
+    order = sorted((int(ref), int(page), rowid) for rowid, ref, page in db.execute('SELECT rowid, ref_id, page FROM pages_fts'))
+
+    def stored_pages():
+        for ref, page, rowid in order:
+            text = db.execute('SELECT text FROM pages_fts WHERE rowid = ?', (rowid,)).fetchone()[0]
+            if not text.startswith(MARK):
+                yield ref, page, text
+
     current, texts, seen = None, {}, set()
-    for ref, page, text in db.execute('SELECT ref_id, page, text FROM pages_fts ORDER BY rowid'):
+    for ref, page, text in stored_pages():
         ref = str(ref)
         if ref != current:
             if current in by_pdf and texts:
