@@ -62,10 +62,10 @@ case $STEP in
   hold)
     test "$(hostname)" = antcat-prod
     if others; then echo "production is held by someone else:"; cat $H; exit 1; fi
-    grep -qxF "$W" $H 2>/dev/null || echo "$W" >> $H; echo "production hold set: $H"
     avail=$(df --output=avail -B1 $T | tail -1); need=$((BYTES + 3000000000))
     [ "$avail" -gt "$need" ] || { echo "not enough disk on production: $avail bytes free, $need needed"; exit 1; }
-    echo "disk: $((avail / 1000000)) MB free"; mkdir -p $D ;;
+    echo "disk: $((avail / 1000000)) MB free"
+    grep -qxF "$W" $H 2>/dev/null || echo "$W" >> $H; echo "production hold set: $H"; mkdir -p $D ;;
   prodcheck)
     test "$(hostname)" = antcat-prod; grep -qxF "$W" $H
     printf '%s  %s\n' $RMD5 $D/attach.rb | md5sum -c
@@ -111,7 +111,7 @@ if grep -qE '^  (error|rejected)|STOPPED' "$L/${D}_staging_check.txt"; then
 fi
 
 echo "===== 3 production: hold, disk, files, md5, dump, check mode"
-remote $PR hold; HELD=1
+HELD=1; remote $PR hold   # HELD first: a run that stops inside this step still takes its own line off (24 Dec 2026)
 rsync -a --partial "$SRC"/ "$PR:$T/$D/"
 remote $PR prodcheck | tee "$L/${D}_prod_check.txt" | tail -n 25
 grep -m1 '^MODE=' "$L/${D}_prod_check.txt" | sed 's/^.* S3 configured=/production: S3 configured=/' || true

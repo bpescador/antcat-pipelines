@@ -14,7 +14,8 @@ Layout of the library folder (keep it outside git: the texts are copyrighted, an
   refs.tsv                    one row per reference (rewritten from the database on every run)
   library.sqlite              tables refs and pages, and pages_fts (FTS5) for searching every page
 
-A page's text comes from, in order: the PDF's own text layer; an existing OCR file for that page
+A page's text comes from, in order: a text put right by apply_page_texts.py (method 'corrected'; a new PDF
+for the reference means deleting its rows first); the PDF's own text layer; an existing OCR file for that page
 (--ocr-dir, files <ref_id>_p<page>.txt, with their languages in languages.tsv as ocr_pages.py writes
 them); new OCR (--ocr, tesseract with --lang). Pages with none of these are recorded as missing, so a
 later run can fill them. For scans in other languages use ocr_pages.py, which picks the language per
@@ -99,8 +100,11 @@ def add_reference(db, lib, ref_id, pdf, citation, year, ocr_files, do_ocr, lang,
     counts = {'text layer': 0, 'ocr': 0, 'missing': 0}
     for i in range(1, n + 1):
         text, method, used_lang = layer[i - 1], 'text layer', ''
-        if len(text.strip()) < MIN_TEXT_CHARS:
-            path = os.path.join(page_dir, f'p{i:04d}.txt')
+        path = os.path.join(page_dir, f'p{i:04d}.txt')
+        if old.get(i, ('', ''))[0] == 'corrected' and os.path.exists(path):
+            # a page put right by apply_page_texts.py: neither the PDF's text layer nor an OCR file replaces it
+            text, method, used_lang = open(path, encoding='utf-8').read(), 'corrected', old[i][1]
+        elif len(text.strip()) < MIN_TEXT_CHARS:
             if i in ocr_files:
                 path_i, file_lang = ocr_files[i]
                 text, method, used_lang = open(path_i, encoding='utf-8', errors='replace').read(), 'ocr', file_lang
@@ -116,9 +120,10 @@ def add_reference(db, lib, ref_id, pdf, citation, year, ocr_files, do_ocr, lang,
         if not os.path.exists(page_file) or open(page_file, encoding='utf-8', errors='replace').read() != text:
             with open(page_file, 'w', encoding='utf-8') as f:
                 f.write(text)
-        counts['missing' if method == 'missing' else method] += 1
+        counts['ocr' if method == 'corrected' else method] += 1
         db.execute('INSERT OR REPLACE INTO pages VALUES (?,?,?,?,?)', (ref_id, i, method, used_lang, len(text.strip())))
-        db.execute('DELETE FROM pages_fts WHERE ref_id = ? AND page = ?', (ref_id, i))
+        if i in old:  # ref_id and page are not indexed in pages_fts: each DELETE reads the whole table
+            db.execute('DELETE FROM pages_fts WHERE ref_id = ? AND page = ?', (ref_id, i))
         if text.strip():
             # The page file keeps the text as printed; the index joins words broken at a line end, so a
             # search for "crassispina" finds "crassi-" + "spina" (Karavaiev 1926f: 69).

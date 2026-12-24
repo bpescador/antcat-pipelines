@@ -132,6 +132,20 @@ python3 literature/build_library.py --library ~/antcat/literature --pdf-dir ~/an
     --ocr-dir ~/antcat/literature/ocr --skip-existing
 ```
 
+**Page texts put right (24 Dec 2026).** `apply_page_texts.py` writes a set of better page texts (`versions.tsv`,
+`text/`) into the page files and the index, keeps the old page files, and records the method `corrected`, which
+`build_library.py` never overwrites. How the versions were made and chosen, tested on 50 pages read by eye
+(mean share of wrong characters; the choosing rules were set on the same 50 pages, so expect a little worse elsewhere):
+
+| Pages | Engine | Before | After |
+|---|---|---|---|
+| Chinese, Japanese | `ocr_cjk.py` (RapidOCR 1.x, `rapidocr_onnxruntime`); it runs Latin names together, so the spaces come back from the Tesseract text | 17% | 2% |
+| Russian | Tesseract, tessdata_best `script/Cyrillic+rus+lat` | 47% | 3% |
+| Latin script | Tesseract, tessdata_best in the language of the page (`ces` for Czech, `lat` for Latin); the version with most known words wins | 5.4% | 3.9% |
+
+The Fraktur model `deu_latf` scored better than what we had on only 2 of 37 old German pages. Species names stay the weak
+spot: compare a name with AntCat's spelling, never take it from OCR.
+
 ## The index database
 
 `library.sqlite` is only an index: the PDFs and the page files are the library, and the index can be rebuilt

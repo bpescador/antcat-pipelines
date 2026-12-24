@@ -86,7 +86,7 @@ grep -q '^totals:' "$L/${D}_staging_check.txt" || { echo "the script did not fin
 grep -q '^  error' "$L/${D}_staging_check.txt" && { echo "error on staging; stopped before production"; exit 1; }
 
 echo "===== 3 production: hold, dump, check mode"
-remote $PR hold; HELD=1
+HELD=1; remote $PR hold   # HELD first: a run that stops inside this step still takes its own line off (24 Dec 2026)
 scp -q "$SRC/manifest.tsv" "$SRC/attach.rb" "$SRC/attach.env" "$PR:$T/$D/"
 remote $PR prodcheck | tee "$L/${D}_prod_check.txt" | tail -n 25
 grep -q '^totals:' "$L/${D}_prod_check.txt" || stop "The check did not finish. Nothing written."
