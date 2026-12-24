@@ -73,6 +73,7 @@ grep -q 'item is not deleted here" unless DELETE_STRUCTURED_TYPES' gender/apply_
 python3 literature/page_quality.py --self-test >/dev/null 2>&1 || { echo "TRIPWIRE: literature/page_quality.py self-test fails"; fail=1; }
 # name ledger (2026-12-23): Roman pages, split names, ligatures and umlauts, strict evidence for "text"
 python3 literature/name_ledger.py --self-test >/dev/null 2>&1 || { echo "TRIPWIRE: literature/name_ledger.py self-test fails"; fail=1; }
+python3 literature/reading_order.py --self-test >/dev/null 2>&1 || { echo "TRIPWIRE: literature/reading_order.py self-test fails"; fail=1; }
 # part of speech (2026-11-12): TW's three-form rule ported; the genus-gender check catches calvus
 PYTHONPATH=gender python3 - <<'PY' 2>/dev/null || { echo "TRIPWIRE: gender/propose_part_of_speech.py rules regressed"; fail=1; }
 from propose_part_of_speech import predict_three_forms as F, classify as C

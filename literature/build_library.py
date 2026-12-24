@@ -55,10 +55,26 @@ def pdf_page_count(path):
     return int(m.group(1)) if m else 0
 
 
-def text_layer_pages(path, n):
-    out = subprocess.run(['pdftotext', '-layout', '-enc', 'UTF-8', path, '-'], capture_output=True).stdout
+def text_layer_pages(path, n, layout=True):
+    out = subprocess.run(['pdftotext'] + ['-layout'] * layout + ['-enc', 'UTF-8', path, '-'], capture_output=True).stdout
     parts = out.decode('utf-8', 'replace').split('\f')
     return [(parts[i] if i < len(parts) else '') for i in range(n)]
+
+
+def in_reading_order(lib, path, layer, year):
+    """[(page text, how)]: two columns one after the other where that reads better (reading_order.py)"""
+    pairs = os.path.join(lib, 'pairs.npy')
+    if not any(t.strip() for t in layer):
+        return [(t, '') for t in layer]
+    if not os.path.exists(pairs):
+        print(f'  no {pairs}: two-column pages stay as -layout reads them (reading_order.py --make-pairs)')
+        return [(t, '') for t in layer]
+    import numpy as np
+    from reading_order import best_order
+    known = np.load(pairs, mmap_mode='r')
+    y = re.search(r'1[78]\d\d|19\d\d|20\d\d', str(year or ''))
+    return [best_order(a, b, int(y[0]) if y else 0, known)
+            for a, b in zip(layer, text_layer_pages(path, len(layer), layout=False))]
 
 
 def ocr_page(path, page, lang, timeout):
@@ -95,11 +111,12 @@ def add_reference(db, lib, ref_id, pdf, citation, year, ocr_files, do_ocr, lang,
     dst = os.path.join(lib, 'pdf', f'{ref_id}.pdf')
     place_pdf(pdf, dst, link)
     n = pdf_page_count(dst)
-    layer = text_layer_pages(dst, n)
+    ordered = in_reading_order(lib, dst, text_layer_pages(dst, n), year)
+    layer = [t for t, _ in ordered]
     old = {p: (m, l) for p, m, l in db.execute('SELECT page, method, lang FROM pages WHERE ref_id = ?', (ref_id,))}
     counts = {'text layer': 0, 'ocr': 0, 'missing': 0}
     for i in range(1, n + 1):
-        text, method, used_lang = layer[i - 1], 'text layer', ''
+        text, method, used_lang = layer[i - 1], 'text layer', ordered[i - 1][1]
         path = os.path.join(page_dir, f'p{i:04d}.txt')
         if old.get(i, ('', ''))[0] == 'corrected' and os.path.exists(path):
             # a page put right by apply_page_texts.py: neither the PDF's text layer nor an OCR file replaces it

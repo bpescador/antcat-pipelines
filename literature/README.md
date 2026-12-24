@@ -147,9 +147,11 @@ The Fraktur model `deu_latf` scored better than what we had on only 2 of 37 old 
 spot: compare a name with AntCat's spelling, never take it from OCR. `add_confirmed_names.py` puts the right name of
 the ledger into the search index (not into the page file) where the text has it wrong.
 
-**Two columns.** `build_library.py` takes a PDF's text layer with `pdftotext -layout`, which reads across both columns,
-so a sentence is broken by the other column. For 1,999 pages the layer was taken again without `-layout` (24 Dec 2026):
-same letters, right order.
+**Two columns.** `pdftotext -layout` reads straight across two columns, so a sentence is broken by the other column.
+`reading_order.py` puts the columns one after the other, same letters, where that reads better: about 18,500 pages on
+24 Dec 2026 (test against an independent OCR: 2,030 of 2,056 changed pages better, 11 worse). `build_library.py` does the
+same for new papers; it needs `pairs.npy` in the library folder (`--make-pairs`). Pages that are mostly a table keep
+their layout.
 
 ## The index database
 

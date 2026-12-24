@@ -6,7 +6,9 @@ OCR often misreads a name (Hecror for hector), so a search for the name misses t
 ledger knows that page. For every ledger name located there (state text or eye) whose word is not in the page's text,
 one marked row goes into the search index:
 
-  [AntCat names located on this page by the name ledger, misread in the text below: Camponotus hector]
+  [AntCat names located on this page by the name ledger, not spelled so in its text: Camponotus hector]
+
+Mostly the text is misread; for about 50 names the print itself differs from AntCat's spelling.
 
 The row is in the index only. The page files stay as printed, so nothing that reads them for evidence can take our
 line for the author's words; name_ledger.py leaves the marked rows out. Run it again after any change to page texts
@@ -53,7 +55,7 @@ def main():
             flat = letters(text)
             missing = [n for n, w in wanted[key] if not any(s and s in flat for s in spellings(w))]
             if missing:
-                lines.append((f'{MARK}, misread in the text below: {"; ".join(missing)}]', *key, len(missing)))
+                lines.append((f'{MARK}, not spelled so in its text: {"; ".join(missing)}]', *key, len(missing)))
     print(f'{len(lines)} pages, {sum(x[3] for x in lines)} names; {len(old)} old marked rows')
     if o.write:
         db.executemany('DELETE FROM pages_fts WHERE rowid = ?', old)
