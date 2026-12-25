@@ -31,6 +31,9 @@ Confidence is tesseract's own opinion. It finds bad pages; it does not prove tha
 Usage (resumable: pages already in OUT/pages.tsv are skipped)
   python3 page_quality.py --library ~/antcat/literature --check CHECK.tsv --out OUT \\
       [--languages ocr_languages.tsv] [--jobs 8] [--max-minutes 600] [--only REF,REF] [--limit N]
+  python3 page_quality.py --library ~/antcat/literature --pages PAGES.tsv --out OUT ...
+      PAGES.tsv: ref_id, page, names (header; names may be empty). Checked in the order of the file, instead of the
+      pages from CHECK.tsv (24 Dec 2026, Brian: check every page, not only the description pages).
   python3 page_quality.py --self-test
 Needs tesseract with its languages, pdftoppm, and python with numpy and opencv-python-headless.
 """
@@ -103,6 +106,16 @@ def pages_to_check(rows, n_pages):
             centre = int(cited) - int(first.group()) + 1
             for p in range(centre - 1, centre + 3):
                 add(ref, p)
+    return out
+
+
+def pages_from_list(rows, n_pages):
+    """rows: dicts with ref_id, page and names, in the order wanted -> {(ref, page): [names]}, pages the PDF has"""
+    out = {}
+    for r in rows:
+        ref, page = r['ref_id'].strip(), int(r['page'])
+        if 1 <= page <= n_pages.get(ref, 0):
+            out.setdefault((ref, page), (r.get('names') or '').split())
     return out
 
 
@@ -343,6 +356,8 @@ def self_test():
     got = pages_to_check(rows, {'1': 31, '2': 3})
     assert got[('1', 2)] == ['grandior'] and got[('1', 3)] == []
     assert {p for r, p in got if r == '1'} == {2, 3, 15, 16, 17, 18} and {p for r, p in got if r == '2'} == {1, 2, 3}
+    listed = [dict(ref_id='2', page='3', names=''), dict(ref_id='1', page='4', names='rufa fusca'), dict(ref_id='1', page='99', names='')]
+    assert list(pages_from_list(listed, {'1': 31, '2': 3}).items()) == [(('2', 3), []), (('1', 4), ['rufa', 'fusca'])]
     have = {'eng', 'deu', 'deu_latf', 'fra', 'lat', 'rus'}
     assert languages_for('deu', '?', 1861, have) == ['deu', 'deu_latf', 'deu+lat']
     assert languages_for('jpn+eng', 'fra', 1855, have) == ['eng', 'fra'] and languages_for('fra', '?', 1915, have) == ['fra']
@@ -356,7 +371,7 @@ def self_test():
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument('--library'); a.add_argument('--check'); a.add_argument('--out')
+    a.add_argument('--library'); a.add_argument('--check'); a.add_argument('--pages'); a.add_argument('--out')
     a.add_argument('--languages', help='TSV with ref_id and title_lang')
     a.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a.add_argument('--max-minutes', type=float, default=600)
@@ -365,8 +380,8 @@ def main():
     o = a.parse_args()
     if o.self_test:
         return self_test()
-    if not (o.library and o.check and o.out):
-        a.error('--library, --check and --out are needed')
+    if not (o.library and o.out and bool(o.check) != bool(o.pages)):
+        a.error('--library, --out and one of --check and --pages are needed')
     t0 = time.time()
     lib, out = os.path.expanduser(o.library), os.path.expanduser(o.out)
     if os.path.realpath(out) == os.path.realpath(lib):
@@ -382,8 +397,9 @@ def main():
     db = sqlite3.connect('file:' + os.path.join(lib, 'library.sqlite') + '?mode=ro', uri=True)
     refs = {str(r): (c, int(re.search(r'\d{4}', y or '0000').group()) if re.search(r'\d{4}', y or '') else 0, n)
             for r, c, y, n in db.execute('SELECT ref_id, citation, year, pages FROM refs')}
-    rows = list(csv.DictReader(open(os.path.expanduser(o.check), encoding='utf-8'), delimiter='\t'))
-    pages = pages_to_check(rows, {r: v[2] for r, v in refs.items()})
+    rows = list(csv.DictReader(open(os.path.expanduser(o.check or o.pages), encoding='utf-8'), delimiter='\t'))
+    n_pages = {r: v[2] for r, v in refs.items()}
+    pages = pages_to_check(rows, n_pages) if o.check else pages_from_list(rows, n_pages)
     if o.only:
         only = set(o.only.split(','))
         pages = {k: v for k, v in pages.items() if k[0] in only}
@@ -418,7 +434,9 @@ def main():
         with open(done_path, newline='', encoding='utf-8') as f:
             done = {(r['ref_id'], int(r['page'])) for r in csv.DictReader(f, delimiter='\t')}
     # pages with a name first, so a run that is stopped early has done the most useful ones
-    todo = sorted((k for k in pages if k not in done), key=lambda k: (not pages[k], int(k[0]), k[1]))
+    todo = [k for k in pages if k not in done]
+    if o.check:
+        todo.sort(key=lambda k: (not pages[k], int(k[0]), k[1]))
     if o.limit:
         todo = todo[:o.limit]
     print(f'{len(pages)} pages to check, {len(done)} done before, {len(todo)} to do now, {o.jobs} at a time', flush=True)
@@ -452,7 +470,7 @@ def main():
                     print(f'  {n}/{len(todo)} pages, {int((time.time() - t0) / 60)} min, about {int(left)} min left; {dict(count)}', flush=True)
     print(f'this run: {n} pages in {int((time.time() - t0) / 60)} min' +
           ('; TIME LIMIT REACHED, run the same command again to continue' if i < len(todo) else '; ALL PAGES DONE'))
-    summary(out, rows)
+    summary(out, rows if o.check else ())
 
 
 if __name__ == '__main__':

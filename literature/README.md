@@ -75,6 +75,9 @@ tesseract on the weak ones, and lists the pages that must be read from the image
 library is not changed. Rules, status words and output files are in its docstring. Run `pdfs/protonym_pdf_check.py`
 first: it says which PDF page each name is on, and those numbers move when a PDF is replaced.
 
+`run_page_quality_list.sh` runs the same check over a list of pages (`--pages`), for the pages that carry no
+original description. First used 24 Dec 2026 for the 121,334 OCR pages and pre-1990 text-layer pages never checked.
+
 ## Where every name is
 
 `name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
