@@ -89,7 +89,7 @@ ledger confirmed) and writes a set for `apply_page_texts.py`. One language at a 
 
 **Caste signs:** Tesseract turns the signs for queen, worker and male into 9, 8, $ or %, joined to the count beside them.
 `caste_signs.py` finds them by shape. Until its results are in the texts, read castes and counts from the page image.
-The model is on the Mac: `~/antcat/literature/signs_20261224/svm2.xml` (md5 in the plan), with its training pieces.
+The model (76 KB) is `caste_signs.npz`; its training pieces are in `~/antcat/literature/signs_20261224/` on the Mac.
 
 ## Where every name is
 
