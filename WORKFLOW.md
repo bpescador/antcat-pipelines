@@ -38,27 +38,37 @@ scp antcat:/var/www/antcat-2/antcat_references.csv ~/antcat/taxonworks_sync/
 
 ### Where the worldants dump comes from
 
-It is **not** produced on antcat-prod, and not by the 05:04 job. It is
-generated nightly ~03:00 PT on a separate bridge box,
-`antcat-export.antweb.org`, by `/root/antcat/docker/export_database.sh`: that
-script pulls a fresh mysqldump from antcat-prod over the private network,
-loads it into a throwaway dockerized AntCat, and runs `rake antweb:export`,
-writing `/root/antcat/database_export/antcat.antweb.txt` (~140 MB). AntWeb
-fetches that file at 05:04 PT and renames it
-`YYYYMMDD-HH_MM_SS-worldants.txt` — same file, AntWeb's name. Either name is
-the same content.
+It is produced on antcat-prod itself, nightly at 00:45 PT, by
+`/usr/local/sbin/antcat-antweb-export` (in the antcat repository:
+`dockerized_app/antweb-export/`). It runs `rake antweb:export` in a separate
+container on the live database and writes
+`/var/www/antcat-2/data/output/antcat.antweb.txt` (~145 MB), usually by
+01:30 PT. AntWeb fetches that file at 05:00 PT over the private network and
+keeps it as `YYYYMMDD-HH_MM_SS-worldants.txt`: same content under either name.
+
+Check that last night's run ended well before using the file; a skipped or
+failed night leaves the previous file in place:
 
 ```bash
 # WHERE: Mac Terminal
-scp antcat-export:/root/antcat/database_export/antcat.antweb.txt worldants.txt
+ssh antcat 'cat /var/lib/antcat-antweb-export/last-run; ls -l /var/www/antcat-2/data/output/antcat.antweb.txt'
 ```
 
-The `antcat-export` alias is in Brian's `~/.ssh/config`; port 9090 on that box
-is firewalled externally. No IP addresses belong in this file.
+It must say `result=OK` with today's date. Then:
+
+```bash
+# WHERE: Mac Terminal
+scp antcat:/var/www/antcat-2/data/output/antcat.antweb.txt worldants.txt
+```
+
+`~/antcat/bin/tw_sync_fetch.sh` on Brian's Mac does this check and the copy in
+one step. Until December 2026 the file came from a separate droplet,
+antcat-export, which is being closed; do not use it. No IP addresses belong
+in this file.
 
 **Same-moment rule:** the dump must be from the same day as (or earlier than)
 the CSV — never newer, or names will cite references the .bib lacks. Because
-the dump reflects prod as of ~03:00 PT, a reference CSV exported later the
+the dump reflects prod as of ~00:45 PT, a reference CSV exported later the
 same day always satisfies the rule. The trap is the reverse: a CSV left over
 from a previous cycle is *older* than today's dump and must not be reused —
 re-run the Stage 1 export instead.
