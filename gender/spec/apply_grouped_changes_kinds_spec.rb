@@ -13,7 +13,7 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
     File.write(input, ([%w[group kind record_id label field old new]] + rows).map { |r| r.join("\t") }.join("\n") + "\n")
     env = { 'MODE' => mode, 'INPUT' => input }
     %w[TAXON_FIELD REFERENCE_FIELD HISTORY_ITEM_MOVE HISTORY_ITEM_DELETE HISTORY_ITEM_TAXT PROTONYM_DELETE TAXON_DELETE
-       TAXON_NAME TAXON_STATUS HISTORY_ITEM].each { |k| env["#{k}_SUMMARY"] = 'why' }
+       TAXON_NAME TAXON_STATUS HISTORY_ITEM PROTONYM_AUTHORSHIP].each { |k| env["#{k}_SUMMARY"] = 'why' }
     env.each { |k, v| ENV[k] = v }
     out = StringIO.new
     old, $stdout = $stdout, out
@@ -69,6 +69,37 @@ describe 'apply_grouped_changes.rb, kinds of 21 Dec 2026' do # rubocop:disable R
       expect(misspelling.reload.original_combination).to eq false
       single = create :species
       expect(run('write', [row('original_combination', 'false', 'true', single)])).to match(/^  written G/)
+    end
+  end
+
+  describe 'protonym_authorship' do
+    let(:protonym) { create :protonym, :species_group, protonym_name_string: 'Aenictus sirenicus' }
+    let(:citation) { protonym.authorship }
+    let(:label) { "Aenictus sirenicus|#{citation.reference_id}" }
+
+    before { citation.update!(pages: '54, figs. 1-2') }
+
+    def row old, new, text = label
+      ['G', 'protonym_authorship', protonym.id, text, 'pages', old, new]
+    end
+
+    it 'changes the first page only in write mode, and nothing else' do
+      before = protonym.reload.attributes
+      expect(run('check', [row('54, figs. 1-2', '53, figs. 1-2')])).to include 'would_write'
+      expect(citation.reload.pages).to eq '54, figs. 1-2'
+      expect(run('write', [row('54, figs. 1-2', '53, figs. 1-2')])).to match(/^  written G/)
+      expect(citation.reload.pages).to eq '53, figs. 1-2'
+      expect(protonym.reload.attributes).to eq before
+      expect(Activity.last).to have_attributes(automated_edit: true, edit_summary: 'why', trackable: protonym)
+      expect(run('write', [row('53, figs. 1-2', '54, figs. 1-2')])).to match(/^  written G/)
+    end
+
+    it 'holds a wrong old value, another name or reference, and a change to the figures' do
+      expect(run('write', [row('55, figs. 1-2', '53, figs. 1-2')])).to include 'held'
+      expect(run('write', [row('54, figs. 1-2', '53, figs. 1-2', "Aenictus other|#{citation.reference_id}")])).to include 'held'
+      expect(run('write', [row('54, figs. 1-2', '53, figs. 1-2', "Aenictus sirenicus|#{citation.reference_id + 1}")])).to include 'held'
+      expect(run('write', [row('54, figs. 1-2', '53')])).to include 'only the first page number'
+      expect(citation.reload.pages).to eq '54, figs. 1-2'
     end
   end
 

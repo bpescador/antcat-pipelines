@@ -69,6 +69,11 @@
 #                     kept); T is in DELETE_STRUCTURED_TYPES. Held unless all six parts are as stored and it has no taxt.
 #   kind history_item_create also makes UnnecessaryReplacementNameFor (object_taxon_id; reference_id and pages optional).
 #   kind taxon_status also takes unresolved_homonym (true or false).
+#   Added 24 Dec 2026 by AntCat: Reference PDFs (Brian's yes to six page corrections):
+#   kind protonym_authorship record_id = protonym id; field pages: the pages of the original description (the
+#                     citation record, with its reference). label = "<name>|<reference id>": held unless the protonym
+#                     has that name and that authorship reference, so a page can never land on another paper. The new
+#                     value starts with a page number and keeps everything after the first page as it was (figures).
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -105,6 +110,7 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'reference_field' => %w[year year_suffix stated_year date],
                 'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt structured],
                 'protonym_delete' => %w[name],
+                'protonym_authorship' => %w[pages],
                 'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id unresolved_homonym],
                 'history_item' => %w[type reference_id pages],
                 'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor] }.freeze
@@ -133,7 +139,7 @@ SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TA
             'reference_field' => ENV['REFERENCE_FIELD_SUMMARY'], 'history_item_move' => ENV['HISTORY_ITEM_MOVE_SUMMARY'],
             'history_item_delete' => ENV['HISTORY_ITEM_DELETE_SUMMARY'],
             'protonym_delete' => ENV['PROTONYM_DELETE_SUMMARY'], 'taxon_status' => ENV['TAXON_STATUS_SUMMARY'],
-            'history_item' => ENV['HISTORY_ITEM_SUMMARY'],
+            'history_item' => ENV['HISTORY_ITEM_SUMMARY'], 'protonym_authorship' => ENV['PROTONYM_AUTHORSHIP_SUMMARY'],
             'history_item_create' => ENV['HISTORY_ITEM_CREATE_SUMMARY'] || ENV['HISTORY_ITEM_SUMMARY'] }.freeze
 SPECIES_GROUP_TYPES = %w[Species Subspecies Infrasubspecies].freeze
 HISTORICAL_STATUSES = [Status::OBSOLETE_COMBINATION, Status::UNAVAILABLE, Status::UNAVAILABLE_MISSPELLING].freeze
@@ -522,6 +528,22 @@ groups.each do |group, grows|
         end
         details[pid] = 'notes_taxt: whitespace tidied by the save' if tidied.any?
         p.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['protonym']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'protonym_authorship' }.each do |r|
+        p = Protonym.find_by(id: r['record_id'].to_i) or raise Reject, "protonym #{r['record_id']} not found"
+        citation = p.authorship
+        stored_label = "#{p.name.name}|#{citation.reference_id}"
+        raise Reject, "#{p.id}: name or reference differs (#{stored_label} vs #{r['label']})" unless stored_label == r['label']
+        raise Reject, "#{p.id}: pages are #{citation.pages.inspect}, not #{r['old'].inspect}" unless same?(citation.pages, r['old'])
+        unless r['new'].match?(/\A\d/) && r['new'].sub(/\A\d+/, '') == r['old'].sub(/\A\d+/, '')
+          raise Reject, "#{p.id}: only the first page number may change (#{r['old'].inspect} to #{r['new'].inspect})"
+        end
+        citation.pages = r['new']
+        check_save!(citation, %w[pages])
+        raise Reject, "#{p.id}: stored pages differ" unless same?(Citation.find(citation.id).pages, r['new'])
+        details[p.id] = "now #{citation.reference.key_with_suffixed_year_cache}: #{r['new']}"
+        p.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['protonym_authorship']).update_columns(automated_edit: true)
       end
 
       grows.select { |r| r['kind'] == 'protonym_delete' }.each do |r|
