@@ -46,8 +46,8 @@ def place(words, sign):
                 inside = [i for i in inside if text[i] not in '.,;:()'] or inside
         inside = [i for i in inside if text[i] not in '.,;:()/'] or inside
         left_of, right_of, there = text[:inside[0]][-1:], text[inside[-1] + 1:][:1], ''.join(text[i] for i in inside)
-        if sure < SURE and not any(c in ODD for c in there):
-            return None
+        if sure < SURE and (not any(c in ODD for c in there) or left_of.isalnum() or right_of.isalnum()):
+            return None                     # 28, &c.
         if there.isalpha() and (left_of.islower() or right_of.islower()) or left_of.islower() and right_of.islower():
             return None                     # part of a word
         if left_of.isdigit() and right_of.isdigit() and sure < 1:
