@@ -88,7 +88,9 @@ Every script here now renders with `-cropbox`. Never drop it.
 ledger confirmed) and writes a set for `apply_page_texts.py`. One language at a time: `deu+lat` and `fra+lat` lose the accents.
 
 **Caste signs:** Tesseract turns the signs for queen, worker and male into 9, 8, $ or %, joined to the count beside them.
-`caste_signs.py` finds them by shape, `put_signs.py` puts them into the page texts where the text around agrees. Digits that
+`caste_signs.py` finds them by shape, `put_signs.py` puts them into the page texts where the text around agrees. Only
+finds with a certainty of 0.998 or more are used; below that a third were wrong (25 Dec 2026: 80 of 80 certain ones right).
+About 1 in 6 certain signs cannot be placed; they are counted per page, never guessed. Digits that
 Tesseract itself misreads (3 as 8) stay wrong: a count or date used as evidence is still read from the page image.
 The model (76 KB) is `caste_signs.npz`; its training pieces are in `~/antcat/literature/signs_20261224/` on the Mac.
 

@@ -6,7 +6,9 @@ caste_signs.py gives the place of each sign on the image and Tesseract's words w
 the character(s) Tesseract read there; that reading is laid beside the library text (alignment, letter by letter), and
 the same characters are replaced there. A sign is placed only when the text around it agrees (6 of 10 letters in 12 on
 each side) and it is not inside a word. A sign less certain than 0.9995 must also stand where Tesseract read one of the
-characters it makes of signs; below 0.97 it is dropped. (On Brian's Mac Terminal the recognizer adds many false finds with a
+characters it makes of signs, and never on a digit or on the Q. of a name (Q. ilex); below 0.998 it is dropped (between
+0.97 and 0.998 8 of 21 were wrong, from 0.9995 on 0 of 80, 25 Dec 2026). No sign replaces a letter of a word or part
+of a page number. (On Brian's Mac Terminal the recognizer adds many false finds with a
 certainty below 0.99, letter pairs such as di; in the Linux shell it does not. The real ones agree, 205 of 205, 25 Dec 2026.)
 What cannot be placed is counted in decisions.tsv and never guessed.
 
@@ -15,7 +17,7 @@ What cannot be placed is counted in decisions.tsv and never guessed.
 import argparse, collections, csv, os, re, sys
 
 LIKELY = set('?$%©®§Ÿÿ¢@€£¥983Q&gOo0256SdJ¥#°*+')
-FLOOR, SURE = .97, .9995        # below FLOOR a find is dropped; from SURE on it needs no support from the character read
+FLOOR, SURE = .998, .9995        # below FLOOR a find is dropped; from SURE on it needs no support from the character read
 ODD = set('?$%©®§Ÿÿ¢@€£¥983Q&2')     # what a less certain sign must stand on; never a plain letter
 NARROW = set("ijl1.,;:'!|()[]ftrI")
 
@@ -132,6 +134,10 @@ def put(library, rows, signs):
                 if library[la:lb].isdigit() and library[la - 1:la].isdigit() and library[lb:lb + 1].isdigit():
                     missed += 1             # inside a number
                     continue
+                if sign[5] < SURE and (any(c.isdigit() for c in library[la:lb]) or library[la:lb] == 'Q' and re.match(r'\.\s?[a-z]', library[lb:])) \
+                        or in_word(library, la, lb):
+                    missed += 1
+                    continue
                 if a == b and lb < len(library) and a > 0:
                     la = lb = to[a - 1] + 1
                     edits[la, lb] = ' ' + sign[0]
@@ -147,6 +153,23 @@ def put(library, rows, signs):
     return library, len(edits), missed
 
 
+def in_word(library, a, b):
+    """the characters a to b are part of a real word (d'histoire, AKTAC), or of a line that is only a number (a page number)"""
+    there = library[a:b]
+    if any(c.isalpha() for c in there):
+        i, j = a, b
+        while i and (library[i - 1].isalpha() or library[i - 1] in "'\u2019"):
+            i -= 1
+        while j < len(library) and (library[j].isalpha() or library[j] in "'\u2019"):
+            j += 1
+        if sum(c.isalpha() and c not in 'dgcfoOQSGYJ\u0178\u00ff' for c in library[i:a] + library[b:j]) >= 3:
+            return True
+    if there.isdigit():
+        line = library[library.rfind('\n', 0, a) + 1:(library + '\n').find('\n', b)].strip()
+        return line.isdigit() and len(line) > 1
+    return False
+
+
 def self_test():
     row = lambda text, left, width: dict(level='5', block_num='1', par_num='1', line_num='1', left=str(left), top='0', width=str(width),
                                          height='40', text=text)
@@ -155,6 +178,8 @@ def self_test():
     got = put('Buchara 19, 14, 9%, 19.VIII', rows, signs)
     assert got == ('Buchara 1\u2640, 1\u2642, 9\u263f, 19.VIII', 3, 0), got
     assert put('A page about something else entirely', rows, signs)[1] == 0      # no agreement, nothing placed
+    assert in_word("Dictionnaire d'histoire", 13, 14) and in_word('AKTAC 1976', 4, 5) and in_word('x\n269\ny', 4, 5)
+    assert not in_word('les dd zu', 5, 6) and not in_word('une 9.', 4, 5) and not in_word('du de Disco', 3, 4)
     print('self-test ok')
 
 
