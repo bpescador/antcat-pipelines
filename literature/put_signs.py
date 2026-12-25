@@ -5,7 +5,9 @@ put_signs.py -- put the caste signs found by caste_signs.py into the page texts:
 caste_signs.py gives the place of each sign on the image and Tesseract's words with their places. The sign's place gives
 the character(s) Tesseract read there; that reading is laid beside the library text (alignment, letter by letter), and
 the same characters are replaced there. A sign is placed only when the text around it agrees (6 of 10 letters in 12 on
-each side). A sign less certain than 0.95 must also stand where Tesseract read one of the characters it makes of signs.
+each side) and it is not inside a word. A sign less certain than 0.9995 must also stand where Tesseract read one of the
+characters it makes of signs; below 0.97 it is dropped. (On Brian's Mac Terminal the recognizer adds many false finds with a
+certainty below 0.99, letter pairs such as di; in the Linux shell it does not. The real ones agree, 205 of 205, 25 Dec 2026.)
 What cannot be placed is counted in decisions.tsv and never guessed.
 
   python3 put_signs.py --library ~/antcat/literature --signs RUN --out SET      (needs edlib; writes a set for apply_page_texts.py)
@@ -13,6 +15,8 @@ What cannot be placed is counted in decisions.tsv and never guessed.
 import argparse, collections, csv, os, re, sys
 
 LIKELY = set('?$%©®§Ÿÿ¢@€£¥983Q&gOo0256SdJ¥#°*+')
+FLOOR, SURE = .97, .9995        # below FLOOR a find is dropped; from SURE on it needs no support from the character read
+ODD = set('?$%©®§Ÿÿ¢@€£¥983Q&2')     # what a less certain sign must stand on; never a plain letter
 NARROW = set("ijl1.,;:'!|()[]ftrI")
 
 
@@ -40,10 +44,16 @@ def place(words, sign):
                 inside = [min(good or near, key=lambda i: abs(sum(spans[i]) / 2 - cx))]
             else:
                 inside = [i for i in inside if text[i] not in '.,;:()'] or inside
-        if sure < .95 and not any(text[i] in LIKELY for i in inside):
+        inside = [i for i in inside if text[i] not in '.,;:()/'] or inside
+        left_of, right_of, there = text[:inside[0]][-1:], text[inside[-1] + 1:][:1], ''.join(text[i] for i in inside)
+        if sure < SURE and not any(c in ODD for c in there):
             return None
+        if there.isalpha() and (left_of.islower() or right_of.islower()) or left_of.islower() and right_of.islower():
+            return None                     # part of a word
+        if left_of.isdigit() and right_of.isdigit() and sure < 1:
+            return None                     # inside a number: 1917
         return at + inside[0], at + inside[-1] + 1
-    if sure < .95:
+    if sure < SURE:
         return None
     before = [q for q in row if q[0] + q[2] <= cx]
     if before:
@@ -80,7 +90,9 @@ def mapping(read, library):
     """for each character of the reading its place in the library text, and whether it is the same character"""
     import edlib
     flat = lambda t: re.sub(r'\s', ' ', t)
-    path = edlib.align(flat(read), flat(library), mode='NW', task='path')['cigar'] or ''
+    known = set(sorted(set(flat(read)))[:250])          # edlib takes at most 256 different characters
+    only = lambda t, other: ''.join(c if c in known else other for c in flat(t))
+    path = edlib.align(only(read, '\x01'), only(library, '\x02'), mode='NW', task='path')['cigar'] or ''
     to, same, i, j = [0] * (len(read) + 1), [False] * (len(read) + 1), 0, 0
     for n, op in re.findall(r'(\d+)([=XID])', path):
         for _ in range(int(n)):
@@ -110,6 +122,16 @@ def put(library, rows, signs):
             around = [same[i] for i in list(range(max(0, a - 12), a)) + list(range(b, min(len(read), b + 12))) if not read[i].isspace()]
             if len(around) >= 5 and sum(around) >= .6 * len(around):
                 la, lb = to[a], (to[b - 1] + 1 if b > a else to[a])
+                if b > a and not any(c in LIKELY for c in library[la:lb]):      # one place aside: take the odd character next to it
+                    near = [i for i in (la - 1, lb) if 0 <= i < len(library) and library[i] in ODD]
+                    if near:
+                        la, lb = near[0], near[0] + 1
+                    elif library[la:lb].strip() in ('', '/') or library[la:lb] in '.,;:()':
+                        missed += 1
+                        continue
+                if library[la:lb].isdigit() and library[la - 1:la].isdigit() and library[lb:lb + 1].isdigit():
+                    missed += 1             # inside a number
+                    continue
                 if a == b and lb < len(library) and a > 0:
                     la = lb = to[a - 1] + 1
                     edits[la, lb] = ' ' + sign[0]
@@ -148,7 +170,7 @@ def main():
     only = {tuple(r[:2]) for r in csv.reader(open(o.only, encoding='utf-8'), delimiter='\t')} if o.only else None
     found = collections.defaultdict(list)
     for r in csv.reader(open(os.path.join(o.signs, 'signs.tsv'), encoding='utf-8'), delimiter='\t'):
-        if only is None or (r[0], r[1]) in only:
+        if len(r) == 8 and float(r[7]) >= FLOOR and (only is None or (r[0], r[1]) in only):
             found[r[0], r[1]].append((r[2], *map(int, r[3:7]), float(r[7])))
     os.makedirs(os.path.join(o.out, 'text'), exist_ok=True)
     versions, log = [], []
