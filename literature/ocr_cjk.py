@@ -103,7 +103,7 @@ def main():
             continue
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.join(tmp, 'p')
-            subprocess.run(['pdftoppm', '-gray', '-jpeg', '-singlefile', '-scale-to', '2200', '-f', page, '-l', page,
+            subprocess.run(['pdftoppm', '-cropbox', '-gray', '-jpeg', '-singlefile', '-scale-to', '2200', '-f', page, '-l', page,
                             os.path.join(o.pdf_dir, f'{ref}.pdf'), base], check=True)
             boxes = [(min(p[1] for p in q), max(p[1] for p in q), min(p[0] for p in q), max(p[0] for p in q), t)
                      for q, t, _ in engine(base + '.jpg')[0] or []]

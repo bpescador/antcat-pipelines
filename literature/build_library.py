@@ -80,7 +80,7 @@ def in_reading_order(lib, path, layer, year):
 def ocr_page(path, page, lang, timeout):
     with tempfile.TemporaryDirectory() as tmp:
         base = os.path.join(tmp, 'p')
-        subprocess.run(['pdftoppm', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile', path, base],
+        subprocess.run(['pdftoppm', '-cropbox', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile', path, base],
                        check=True, timeout=timeout)
         env = dict(os.environ, OMP_THREAD_LIMIT='1')
         try:

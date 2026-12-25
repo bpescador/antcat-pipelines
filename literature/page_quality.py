@@ -224,7 +224,7 @@ def check_page(job):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.join(tmp, 'p')
-            subprocess.run(['pdftoppm', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile',
+            subprocess.run(['pdftoppm', '-cropbox', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile',
                             os.path.join(lib_root, 'pdf', ref + '.pdf'), base], check=True, timeout=180, capture_output=True)
             png = base + '.png'
             gray = cv2.imread(png, 0)

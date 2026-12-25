@@ -61,7 +61,7 @@ MIN_SCRIPT_SHARE = 0.05
 
 def render(pdf, page, tmp, timeout):
     base = os.path.join(tmp, f'p{page}')
-    subprocess.run(['pdftoppm', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile', pdf, base],
+    subprocess.run(['pdftoppm', '-cropbox', '-r', '300', '-gray', '-png', '-f', str(page), '-l', str(page), '-singlefile', pdf, base],
                    check=True, timeout=timeout, capture_output=True)
     return base + '.png'
 

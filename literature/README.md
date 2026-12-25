@@ -78,6 +78,12 @@ first: it says which PDF page each name is on, and those numbers move when a PDF
 `run_page_quality_list.sh` runs the same check over a list of pages (`--pages`), for the pages that carry no
 original description. First used 24 Dec 2026 for the 121,334 OCR pages and pre-1990 text-layer pages never checked.
 
+**Visible page, not stored sheet (24 Dec 2026).** About 60 papers were scanned as open spreads, and each PDF page shows
+one half of the stored sheet. OCR without `-cropbox` read the whole sheet twice, so a name could be found one page off.
+Every script here now renders with `-cropbox`. Never drop it.
+
+**Japanese papers:** `japanese_text.py` (NDLOCR-Lite of the National Diet Library, Latin names from Tesseract).
+
 ## Where every name is
 
 `name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
