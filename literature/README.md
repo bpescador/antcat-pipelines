@@ -84,6 +84,9 @@ Every script here now renders with `-cropbox`. Never drop it.
 
 **Japanese papers:** `japanese_text.py` (NDLOCR-Lite of the National Diet Library, Latin names from Tesseract).
 
+**New readings into the library:** `choose_reading.py` picks the best reading per page (known words; never loses a name the
+ledger confirmed) and writes a set for `apply_page_texts.py`. One language at a time: `deu+lat` and `fra+lat` lose the accents.
+
 ## Where every name is
 
 `name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
