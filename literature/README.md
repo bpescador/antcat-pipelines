@@ -87,6 +87,10 @@ Every script here now renders with `-cropbox`. Never drop it.
 **New readings into the library:** `choose_reading.py` picks the best reading per page (known words; never loses a name the
 ledger confirmed) and writes a set for `apply_page_texts.py`. One language at a time: `deu+lat` and `fra+lat` lose the accents.
 
+**Caste signs:** Tesseract turns the signs for queen, worker and male into 9, 8, $ or %, joined to the count beside them.
+`caste_signs.py` finds them by shape. Until its results are in the texts, read castes and counts from the page image.
+The model is on the Mac: `~/antcat/literature/signs_20261224/svm2.xml` (md5 in the plan), with its training pieces.
+
 ## Where every name is
 
 `name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
