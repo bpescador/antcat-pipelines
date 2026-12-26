@@ -4,7 +4,7 @@ fetch_volumes.py -- one unattended run: papers that lie inside volumes and books
 
 Why (26 Dec 2026): find_missing_pdfs.py matched BHL's list of articles only. BHL also holds whole books, and journal volumes
 nobody has cut into articles: 354 of 4,150 missing references. The volume is known from BHL's item list; the page numbers come
-from BHL's page list, which is read once as a stream (only the rows of our volumes are kept).
+from BHL's page table, read once out of its ZIP of all tables (only the rows of our volumes are kept).
 
   1 mac     the needed references once more on this Mac, with a wide net: Zotero files outside Zotero's own folder, and names
             with the author but no year. Listed with the first page's text for a look by eye, never taken as right.
@@ -16,20 +16,29 @@ Writes only in FOLDER; can be started again. A source that fails five times in a
   python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages]
 jobs.json: list of {id, kind: whole|pages, items: [[BHL item id, Internet Archive name], ...], first, last}
 """
-import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3
+import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3, zipfile
 import urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib
 sw = importlib.import_module(next(f[:-3] for f in sorted(os.listdir(sys.path[0]), reverse=True) if re.fullmatch(r'sweep_missing.*\.py', f)))
-PAGE_LIST = 'https://www.biodiversitylibrary.org/data/TSV/hosted/page.txt'
+PAGE_ZIP = 'https://www.biodiversitylibrary.org/data/TSV/hosted/data.zip'   # BHL gives the page table only inside this ZIP (a page.txt beside it: 404, 26 Dec 2026)
 
 
 class Resumed(io.RawIOBase):
-    """A long download read as a stream. A dropped line is taken up again at the byte reached; the end counts only when the
-    size the server gave has been read, so a list cut short is never taken for a whole one."""
+    """A file on a server read like one on disk, by byte ranges: one table can be read out of a large ZIP without the rest. A
+    dropped line is taken up again at the byte reached; the end counts only when the size the server gave has been read."""
     def __init__(self, url, say): self.url, self.say, self.at, self.size, self.f, self.drops = url, say, 0, None, None, 0
     def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.at
+    def seek(self, n, whence=0):
+        if self.size is None: self.open()
+        to = n + (0, self.at, self.size)[whence]
+        if to != self.at:
+            if self.f is not None: self.f.close()
+            self.f, self.at = None, to
+        return self.at
     def open(self):
         h = dict(sw.UA); h['Accept-Encoding'] = 'identity'
         if self.at: h['Range'] = f'bytes={self.at}-'
@@ -41,8 +50,8 @@ class Resumed(io.RawIOBase):
     def readinto(self, b):
         while True:
             try:
+                if self.size is not None and self.at >= self.size: return 0
                 if self.f is None: self.open()
-                if self.at == self.size: return 0
                 d = self.f.read(len(b))
                 if d: b[:len(d)] = d; self.at += len(d); return len(d)
                 raise OSError('connection ended early')
@@ -141,14 +150,17 @@ class Fetch(sw.Sweep):
         keep = os.path.join(self.d, 'pages_of_our_volumes.tsv')
         if os.path.exists(keep): return list(csv.DictReader(open(keep), delimiter='\t'))
         rows = []; t = time.time(); n = 0
-        raw = Resumed(PAGE_LIST, self.say); raw.open(); self.say(f'  reading BHL\'s page list ({raw.size / 1e6:.0f} MB, not kept)')
-        with io.BufferedReader(raw, 1 << 20) as f:
+        raw = Resumed(PAGE_ZIP, self.say); raw.open()
+        z = zipfile.ZipFile(io.BufferedReader(raw, 1 << 20)); m = [i for i in z.infolist() if re.search(r'(^|/)page\.txt$', i.filename, re.I)]
+        if len(m) != 1: raise RuntimeError('no page table in the ZIP: ' + ', '.join(z.namelist())[:200])
+        m = m[0]; self.say(f"  reading BHL's page table out of its ZIP: {m.compress_size / 1e6:.0f} of {raw.size / 1e6:.0f} MB, not kept")
+        with z.open(m) as f:   # zipfile checks the table's checksum at its end: a table cut short is an error
             s = io.TextIOWrapper(f, encoding='utf-8-sig', errors='replace', newline='\n'); head = s.readline().rstrip('\r\n').split('\t')
             ix = {h: head.index(h) for h in ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber')}
             for line in s:
                 n += 1; c = line.rstrip('\r\n').split('\t')
                 if len(c) > max(ix.values()) and c[ix['ItemID']] in items: rows.append({h: c[i] for h, i in ix.items()})
-                if n % 10_000_000 == 0: self.say(f'  {n // 1_000_000} million pages read, {raw.at / 1e6:.0f} of {raw.size / 1e6:.0f} MB, {len(rows)} of ours')
+                if n % 10_000_000 == 0: self.say(f'  {n // 1_000_000} million pages read, {len(rows)} of ours')
         if not rows: raise RuntimeError('no page of our volumes in the list: its form has changed')
         with open(keep + '.new', 'w', newline='') as o:
             w = csv.DictWriter(o, ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber'), delimiter='\t', lineterminator='\n'); w.writeheader(); w.writerows(rows)
