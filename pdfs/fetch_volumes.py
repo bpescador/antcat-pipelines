@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""
+fetch_volumes.py -- one unattended run: papers that lie inside volumes and books scanned for the Biodiversity Heritage Library.
+
+Why (26 Dec 2026): find_missing_pdfs.py matched BHL's list of articles only. BHL also holds whole books, and journal volumes
+nobody has cut into articles: 354 of 4,150 missing references. The volume is known from BHL's item list; the page numbers come
+from BHL's page list, which is read once as a stream (only the rows of our volumes are kept).
+
+  1 mac     the needed references once more on this Mac, with a wide net: Zotero files outside Zotero's own folder, and names
+            with the author but no year. Listed with the first page's text for a look by eye, never taken as right.
+  2 direct  single addresses (direct.tsv: reference id, name, addresses in order)
+  3 whole   whole books (Internet Archive PDF of the same scan)
+  4 pages   the pages of an article or chapter as images, one folder per reference: pages/<id>__<volume>/p0001.jpg
+Writes only in FOLDER; can be started again. A source that fails five times in a row is left out and named.
+
+  python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages]
+jobs.json: list of {id, kind: whole|pages, items: [[BHL item id, Internet Archive name], ...], first, last}
+"""
+import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3
+import urllib.error, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import importlib
+sw = importlib.import_module(next(f[:-3] for f in sorted(os.listdir(sys.path[0]), reverse=True) if re.fullmatch(r'sweep_missing.*\.py', f)))
+PAGE_LIST = 'https://www.biodiversitylibrary.org/data/TSV/hosted/page.txt'
+
+
+class Fetch(sw.Sweep):
+    def jobs(self, kind): return [j for j in json.load(open(os.path.join(self.d, 'jobs.json'))) if j['kind'] == kind]
+
+    def fails(self, ok):
+        self.bad = 0 if ok else getattr(self, 'bad', 0) + 1
+        if self.bad: time.sleep(5 * self.bad)
+        return self.bad >= 5
+
+    # 1 ---- wide net on this Mac, only for needed.json
+    def mac(self):
+        home = os.environ.get('SWEEP_HOME') or os.path.expanduser('~'); need = set(json.load(open(os.path.join(self.d, 'needed.json'))))
+        seen = {}
+        for q in (['mdfind', '-onlyin', home, 'kMDItemContentType == "com.adobe.pdf"'], ['mdfind', '-onlyin', home, 'kMDItemContentType == "org.djvu.djvu" || kMDItemFSName == "*.djvu"']):
+            try:
+                for p in subprocess.run(q, capture_output=True, timeout=300).stdout.decode('utf8', 'replace').splitlines(): seen[p] = 1
+            except Exception as e: self.say('  Spotlight not used:', str(e)[:60])
+        for top in ('Zotero/storage', 'Desktop', 'Documents', 'Downloads', 'Google Drive', 'Library/CloudStorage'):
+            t0 = time.time()
+            for root, dirs, fs in os.walk(os.path.join(home, top)):
+                if re.search(r'/(antcat|node_modules|\.Trash)(/|$)', root): dirs[:] = []; continue
+                for f in fs:
+                    if f.lower().endswith(('.pdf', '.djvu')): seen[os.path.join(root, f)] = 1
+                if time.time() - t0 > 1200: break
+        names = [(sw.fold(os.path.basename(p).rsplit('.', 1)[0]), p) for p in seen if '/antcat/' not in p]
+        titles = collections.defaultdict(list)   # Zotero titles -> file names, wherever the files are
+        try:
+            db = os.path.join(home, 'Zotero', 'zotero.sqlite'); t = tempfile.mkdtemp(); c = os.path.join(t, 'z.sqlite'); shutil.copyfile(db, c)
+            if os.path.exists(db + '-wal'): shutil.copyfile(db + '-wal', c + '-wal')
+            z = sqlite3.connect(c)
+            for title, path, key in z.execute("SELECT v.value, a.path, i.key FROM itemAttachments a JOIN items i ON i.itemID = a.itemID JOIN itemData d ON d.itemID = a.parentItemID JOIN fields f USING(fieldID) JOIN itemDataValues v USING(valueID) WHERE f.fieldName = 'title' AND a.path IS NOT NULL"):
+                titles[sw.fold(str(title))].append(re.split(r'[:/]', path)[-1])
+            z.close(); shutil.rmtree(t)
+        except Exception as e: self.say('  Zotero not read:', repr(e)[:100])
+        base = collections.defaultdict(list)
+        for p in seen: base[os.path.basename(p)].append(p)
+        out = csv.writer(open(os.path.join(self.d, 'mac_wide.tsv'), 'w', newline=''), delimiter='\t'); out.writerow('reference_id score pages MB path reference first_page'.split()); n = 0
+        for r in self.refs:
+            if r['id'] not in need or not r['_w']: continue
+            c = {}
+            for t, fs in titles.items():
+                if sw.same_title(r, t):
+                    for f in fs:
+                        for p in base.get(f, ()): c[p] = 2.0
+            co = [sw.fold(a.split(',')[0]).replace(' ', '') for a in r['authors'].split(';')]
+            for nm, p in names:
+                flat = nm.replace(' ', '')
+                if len(r['_a']) < 4 or r['_a'] not in flat:
+                    if sw.covered(r['_w'], nm) < .8 or len(r['_w']) < 3: continue
+                s = sw.covered(r['_w'], nm) + .3 * any(y in nm for y in r['_y']) + .2 * (len(co) > 1 and co[1] in flat)
+                if s >= .3: c[p] = max(c.get(p, 0), s)
+            for p, s in sorted(c.items(), key=lambda x: -x[1])[:12]:
+                try:
+                    st = os.stat(p); info = subprocess.run(['pdfinfo', p], capture_output=True, timeout=60).stdout.decode('utf8', 'replace') if st.st_blocks else ''
+                    m = re.search(r'Pages:\s+(\d+)', info); out.writerow([r['id'], round(s, 2), m[1] if m else '', st.st_size // 1000000, p, r['full'][:120], sw.first_pages(p, 1)[:150] if st.st_blocks else 'only in the cloud']); n += 1
+                except Exception: continue
+        self.say(f'  {len(seen)} files by name, {len(titles)} Zotero titles, {n} candidates listed (mac_wide.tsv)')
+
+    # 2 ---- single addresses
+    def direct(self):
+        ref = {r['id']: r for r in self.refs}; done = self.state.setdefault('direct', {}); c = collections.Counter()
+        for l in csv.reader(open(os.path.join(self.d, 'direct.tsv')), delimiter='\t'):
+            if done.get(l[0]) == 'got' or l[0] not in ref: continue
+            for u in l[2:]:
+                res = self.download(ref[l[0]], u, l[1], 'direct address')
+                if res == 'got': break
+            done[l[0]] = res; c[res.split()[0]] += 1; self.say('  ', l[0], l[1], res)
+        self.save(); self.say('  direct done:', dict(c))
+
+    # 3 ---- whole books
+    def whole(self):
+        ref = {r['id']: r for r in self.refs}; done = self.state.setdefault('whole', {}); c = collections.Counter(); J = self.jobs('whole'); self.bad = 0
+        for n, j in enumerate(J, 1):
+            for item, ia in j['items']:
+                k = j['id'] + ' ' + ia
+                if done.get(k) == 'got': c['done before'] += 1; continue
+                res = self.download(ref[j['id']], f'https://archive.org/download/{ia}/{ia}.pdf', 'book', ia)
+                if res.startswith('FAILED') or res == 'not a PDF': res = self.download(ref[j['id']], f'https://www.biodiversitylibrary.org/itempdf/{item}', 'book', ia) if item else res
+                done[k] = res; c[res.split()[0]] += 1; self.save()
+                if res == 'cap': self.say('  size limit reached'); return
+                if self.fails(not res.startswith('FAILED')): self.say('  whole: STOPPED after five failures in a row:', res); return
+                time.sleep(1)
+            if n % 10 == 0: self.say(f'  whole: {n} of {len(J)}', dict(c), f'{self.net / 1e6:.0f} MB')
+        self.say('  whole done:', dict(c), f'{self.net / 1e6:.0f} MB')
+
+    # 4 ---- pages out of volumes
+    def page_rows(self, items):
+        keep = os.path.join(self.d, 'pages_of_our_volumes.tsv')
+        if os.path.exists(keep): return list(csv.DictReader(open(keep), delimiter='\t'))
+        rows = []; t = time.time(); n = 0
+        with urllib.request.urlopen(urllib.request.Request(PAGE_LIST, headers=sw.UA), timeout=300) as f:
+            size = int(f.headers.get('Content-Length') or 0); self.say(f'  reading BHL\'s page list ({size / 1e6:.0f} MB, not kept)')
+            s = io.TextIOWrapper(f, encoding='utf-8-sig', errors='replace', newline='\n'); head = s.readline().rstrip('\r\n').split('\t')
+            ix = {h: head.index(h) for h in ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber')}; got = 0
+            for line in s:
+                n += 1; c = line.rstrip('\r\n').split('\t'); got += len(line)
+                if len(c) > max(ix.values()) and c[ix['ItemID']] in items: rows.append({h: c[i] for h, i in ix.items()})
+                if n % 10_000_000 == 0: self.say(f'  {n // 1_000_000} million pages read, {got / 1e6:.0f} MB, {len(rows)} of ours')
+        if not rows: raise RuntimeError('no page of our volumes in the list: its form has changed')
+        with open(keep + '.new', 'w', newline='') as o:
+            w = csv.DictWriter(o, ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber'), delimiter='\t', lineterminator='\n'); w.writeheader(); w.writerows(rows)
+        os.replace(keep + '.new', keep); self.say(f'  page list read: {n} pages, {len(rows)} of ours, {(time.time() - t) / 60:.0f} minutes'); return rows
+
+    @staticmethod
+    def span(pages, first, last):
+        """pages: [(sequence, page id, printed number)] of one volume -> the pages first..last, or None. The run is right when
+        first and last are both numbered and lie as far apart as their numbers, give or take plates."""
+        num = [(s, int(m[1])) for s, i, p in pages if (m := re.search(r'(\d+)\s*\]?$', p or ''))]
+        best = None
+        for a in (s for s, p in num if p == first):
+            for b in (s for s, p in num if p == last):
+                d = (b - a) - (last - first)
+                if b >= a and -1 <= d <= 8 and (best is None or d < best[0]): best = (d, a, b)
+        return [(s, i) for s, i, p in pages if best[1] <= s <= best[2]] if best else None
+
+    def pages(self):
+        J = self.jobs('pages'); by = collections.defaultdict(list)
+        for x in self.page_rows({str(i) for j in J for i, _ in j['items']}): by[x['ItemID']].append((int(x['SequenceOrder']), x['PageID'], x['PageNumber']))
+        for v in by.values(): v.sort()
+        done = self.state.setdefault('pages', {}); c = collections.Counter(); self.bad = 0
+        lost = csv.writer(open(os.path.join(self.d, 'pages_not_found.tsv'), 'w', newline=''), delimiter='\t')
+        for n, j in enumerate(J, 1):
+            if done.get(j['id']) == 'got': c['done before'] += 1; continue
+            for item, ia in j['items']:
+                run = self.span(by.get(str(item), []), j['first'], j['last'])
+                if run: break
+            if not run: lost.writerow([j['id'], j['first'], j['last'], ' '.join(i[1] for i in j['items'])]); done[j['id']] = 'page numbers not found'; c['page numbers not found'] += 1; continue
+            to = os.path.join(self.d, 'pages', f"{j['id']}__{ia}"); os.makedirs(to, exist_ok=True); err = ''
+            for k, (seq, pid) in enumerate(run, 1):
+                f = os.path.join(to, f'p{k:04d}.jpg')
+                if os.path.exists(f): continue
+                for u in (f'https://archive.org/download/{ia}/page/n{seq - 1}_w1800.jpg', f'https://www.biodiversitylibrary.org/pageimage/{pid}'):
+                    try:
+                        self.net += self.get(u, f + '.part', 90) or 0
+                        if open(f + '.part', 'rb').read(3) == b'\xff\xd8\xff': os.replace(f + '.part', f); err = ''; break
+                        err = 'not a picture'
+                    except Exception as e: err = str(e)[:80]
+                if os.path.exists(f + '.part'): os.remove(f + '.part')
+                if err: break
+                time.sleep(.4)
+            done[j['id']] = 'FAILED ' + err if err else 'got'; c['FAILED' if err else 'got'] += 1
+            if self.fails(not err): self.say('  pages: STOPPED after five failures in a row:', err); break
+            if self.net > self.cap: self.say('  size limit reached'); break
+            if n % 20 == 0: self.save(); self.say(f'  pages: {n} of {len(J)}', dict(c), f'{self.net / 1e6:.0f} MB')
+        self.save(); self.say('  pages done:', dict(c), f'{self.net / 1e6:.0f} MB')
+
+
+def main():
+    if len(sys.argv) < 2: sys.exit(__doc__)
+    opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+    s = Fetch(os.path.expanduser(sys.argv[1]), float(opt('--max-mb', 5000)), '')
+    for k in opt('--only', 'mac,direct,whole,pages').split(','):
+        s.say('==', k)
+        try: getattr(s, k)()
+        except Exception as e: s.say('  FAILED', k, repr(e)[:200])
+    s.save(); s.say(f'VOLUMES DONE: {s.net / 1e6:.0f} MB downloaded')
+
+
+if __name__ == '__main__':
+    main()
