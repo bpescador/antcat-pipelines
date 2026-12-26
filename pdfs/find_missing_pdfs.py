@@ -13,8 +13,10 @@ Writes only into the folder it is given. Nothing goes to AntCat. Resumable: run 
 4 fetch    the matched PDFs, archive.org's copy first (BioStor), else BHL's
 Every match is confirmed again from the PDF itself before anything is uploaded; this script only collects.
 """
-import collections, csv, difflib, html, json, os, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import collections, csv, difflib, html, json, os, re, ssl, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 csv.field_size_limit(10**9)
+CTX = ssl.create_default_context()
+if os.path.exists('/etc/ssl/cert.pem'): CTX.load_verify_locations('/etc/ssl/cert.pem')   # macOS: some Pythons bring no certificates
 UA = {'User-Agent': 'AntCat-reference-check/1.0 (https://antcat.org)'}
 B = 'https://www.biodiversitylibrary.org/data/TSV/hosted/'
 
@@ -47,7 +49,7 @@ def judge(r, title, year, vol, pages):
 def get(url, dest=None, tries=3, timeout=120):
     for k in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as f:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout, context=CTX) as f:
                 if dest is None: return f.read()
                 n = 0
                 with open(dest + '.part', 'wb') as o:
