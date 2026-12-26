@@ -94,6 +94,11 @@ About 1 in 6 certain signs cannot be placed; they are counted per page, never gu
 Tesseract itself misreads (3 as 8) stay wrong: a count or date used as evidence is still read from the page image.
 The model (76 KB) is `caste_signs.npz`; its training pieces are in `~/antcat/literature/signs_20261224/` on the Mac.
 
+**Can a page stand as evidence?** `page_status.py` gives every page and paper a status. Measured by eye on 180 random lines on
+26 Dec 2026: papers from 2000 no wrong word, older print 3 to 4 wrong words in 100, often a name or a number. So text finds and
+reads a passage; a name's spelling, a number, a date or a caste sign in older print is confirmed on the page image.
+Before a page is read again, decide its language per page: a PDF with its own text layer has no language on record.
+
 ## Where every name is
 
 `name_ledger.py` writes one row per protonym: confirmed on the cited page (`text`, or `eye` once the page image has
