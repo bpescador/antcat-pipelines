@@ -9,8 +9,12 @@
 #     written on staging: its storage may be production's bucket, so a test upload there is not safe.
 #   3 production: refuse if held by someone else, set the hold (stops the automatic deploy), disk space, send the
 #     files (rsync, resumes), md5 on the server, mysqldump, check mode (writes nothing)
-#   4 "yes": the canary (first row) is written; open its page, click the PDF
-#   5 "yes": ten more;  6 "yes": the rest
+#   4 "yes", once: the canary (first row) is written; the script itself reads its page on antcat.org and downloads
+#     the PDF again (md5 against the manifest)
+#   5 only if that is right: ten more, checked the same way;  6 only if those are right: the rest, every page read
+#     Since 26 Dec 2026 (Brian: the canaries cost too much of his time). The order of the gates is the same; the
+#     script looks where he had to look and stops at the first thing that is not right. PDF_ASK=1 asks at each step,
+#     as before. Only for PDFs: they never replace anything and come off with run_pdf_detach.sh.
 #   7 logs to the Mac, the folder removed from both servers, hold removed
 # Anything but "yes" stops with nothing further written; the hold is removed, the files stay for a rerun
 # (a rerun holds what is already on AntCat: "has a document already").
@@ -97,6 +101,26 @@ REMOTE
 HELD=0
 trap 'if [ "$HELD" = 1 ]; then remote $PR unhold || echo "COULD NOT remove the production hold: remove the line of this run from /root/antcat-prod-hold"; fi' EXIT
 stop() { echo "$1"; exit 0; }   # the EXIT trap removes the hold
+SITE=${ANTCAT_SITE:-https://antcat.org}
+# livecheck FILE pages|download : every "written" row of FILE must show its own document, and no other, on its public
+# page; with download the PDF is also fetched from the site and its md5 compared with the manifest
+livecheck() {
+  local n=0 bad=0 res rid name detail doc links want got
+  while IFS=$'\t' read -r res rid name detail; do
+    case "$res" in *written) ;; *) continue;; esac
+    doc=$(printf '%s' "$detail" | sed -n 's/^document \([0-9][0-9]*\) .*/\1/p'); n=$((n + 1))
+    links=$(curl -fsS -m 40 --retry 3 "$SITE/references/$rid" | grep -oE 'documents/[0-9]+/[A-Za-z0-9_.-]+' | sort -u || true)
+    if [ -z "$doc" ] || [ "$links" != "documents/$doc/$name" ]; then echo "  NOT RIGHT: reference $rid shows '$links', expected documents/$doc/$name"; bad=$((bad + 1)); continue; fi
+    if [ "$2" = download ]; then
+      want=$(awk -F'\t' -v i="$rid" '$1 == i {print $3}' "$SRC/manifest.tsv")
+      got=$(curl -fsSL -m 600 --retry 3 "$SITE/$links" -o "$L/.live.pdf" && md5 -q "$L/.live.pdf" || echo none); rm -f "$L/.live.pdf"
+      [ "$got" = "$want" ] || { echo "  NOT RIGHT: the PDF of reference $rid from the site has md5 $got, manifest $want"; bad=$((bad + 1)); }
+    fi
+    sleep 0.3
+  done < "$1"
+  echo "live check: $n pages read, $bad not right"
+  [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]
+}
 getlogs() { remote "$1" logs > "$L/.sum"; scp -q "$1:$T/${D}_logs_$2.tgz" "$L/"; test "$(md5 -q "$L/${D}_logs_$2.tgz")" = "$(cat "$L/.sum")" && echo "logs on the Mac, md5 equal: $L/${D}_logs_$2.tgz"; rm -f "$L/.sum"; }
 
 echo "===== 2 staging, read only: S3 settings and the script in check mode without files"
@@ -118,18 +142,26 @@ grep -m1 '^MODE=' "$L/${D}_prod_check.txt" | sed 's/^.* S3 configured=/productio
 grep -q '^totals:' "$L/${D}_prod_check.txt" || stop "The check did not finish. Nothing written."
 if grep -qE '^  (error|rejected)|STOPPED' "$L/${D}_prod_check.txt"; then stop "The check found rejected rows or an error (above). Nothing written."; fi
 
-read -r -p "Write the canary (reference $CANARY) to production? Type yes: " A
+grep -E '^totals:|^  held' "$L/${D}_prod_check.txt" || true
+if [ "${PDF_ASK:-0}" = 1 ]; then Q="Write the canary (reference $CANARY) to production? Type yes: "; else Q="Nothing is written yet. Upload this set to AntCat? The script checks the first, then ten, then all, and stops if one is wrong. Type yes: "; fi
+read -r -p "$Q" A
 [ "$A" = yes ] || stop "Stopped. Nothing written to production."
 remote $PR write "$CANARY" | tee "$L/${D}_canary.txt"
 grep -q 'written=1' "$L/${D}_canary.txt" || stop "The canary was not written (above). Stopped."
-echo "Canary: open https://antcat.org/references/$CANARY and click its PDF link."
-read -r -p "Canary correct? Type yes to write ten more: " B
-[ "$B" = yes ] || stop "Stopped after the canary."
+livecheck "$L/${D}_canary.txt" download || stop "Stopped after the canary: its page is not right (above). Take it off with run_pdf_detach.sh."
+if [ "${PDF_ASK:-0}" = 1 ]; then
+  echo "Canary: open https://antcat.org/references/$CANARY and click its PDF link."
+  read -r -p "Canary correct? Type yes to write ten more: " B
+  [ "$B" = yes ] || stop "Stopped after the canary."
+fi
 remote $PR write "$BATCH" | tee "$L/${D}_batch.txt"
 grep -qE 'error|size_mismatch|STOPPED' "$L/${D}_batch.txt" && stop "The batch stopped at an error (above)."
-echo "Batch: look at two or three of https://antcat.org/references/ID for the ids above."
-read -r -p "Batch correct? Type yes to write the rest: " C
-[ "$C" = yes ] || stop "Stopped after the batch."
+if [ -n "$BATCH" ]; then livecheck "$L/${D}_batch.txt" download || stop "Stopped after the batch: a page is not right (above)."; fi
+if [ "${PDF_ASK:-0}" = 1 ]; then
+  echo "Batch: look at two or three of https://antcat.org/references/ID for the ids above."
+  read -r -p "Batch correct? Type yes to write the rest: " C
+  [ "$C" = yes ] || stop "Stopped after the batch."
+fi
 remote $PR write | tee "$L/${D}_rest.txt" | tail -n 40
 grep -qE 'error|size_mismatch|STOPPED' "$L/${D}_rest.txt" && stop "The rest stopped at an error (above); what was written before it stays."
 
@@ -137,4 +169,8 @@ echo "===== 7 logs and cleanup"
 getlogs $PR antcat-prod
 remote $PR cleanup; HELD=0
 remote $ST cleanup
+echo "===== 8 every page of this set on the public site"
+W8=$(mktemp -d); tar xzf "$L/${D}_logs_antcat-prod.tgz" -C "$W8"; cat "$W8"/attach_write_*.tsv | grep '^written' > "$W8/all.tsv" || true
+livecheck "$W8/all.tsv" pages || echo "SOME PAGES ARE NOT RIGHT (above): paste this into the chat"
+echo "written: $(wc -l < "$W8/all.tsv" | tr -d ' ') of $N; documents $(sed -n 's/.*document \([0-9]*\) .*/\1/p' "$W8/all.tsv" | sort -n | sed -n '1p;$p' | paste -sd- -)"; rm -r "$W8"
 echo "===== ALL DONE: $TAG"
