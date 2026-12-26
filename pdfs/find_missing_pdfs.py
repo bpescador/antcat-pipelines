@@ -103,8 +103,9 @@ def zenodo(refs, out):
         if str(y) in done: continue
         rec, page = [], 1
         while page <= 12:
-            q = f'communities:biosyslit AND resource_type.subtype:article AND (Formicidae OR ant OR ants OR fourmis OR Ameisen OR hormigas OR formiche) AND publication_date:[{y}-01-01 TO {y}-12-31]'
-            d = json.loads(get('https://zenodo.org/api/records?' + urllib.parse.urlencode({'q': q, 'size': 25, 'page': page})))
+            # resource_type.subtype:article finds nothing (26 Dec 2026: 0 of 48 papers of 1990); the field is metadata.resource_type.id
+            q = f'metadata.resource_type.id:publication-article AND (Formicidae OR ant OR ants OR fourmis OR Ameisen OR hormigas OR formiche) AND metadata.publication_date:[{y}-01-01 TO {y}-12-31]'
+            d = json.loads(get('https://zenodo.org/api/communities/biosyslit/records?' + urllib.parse.urlencode({'q': q, 'size': 25, 'page': page})))
             for h in d['hits']['hits']:
                 m = h['metadata']; j = m.get('journal') or {}
                 rec.append([h['id'], m.get('title'), y, j.get('volume'), j.get('pages'), [[f['key'], f['size'], f['links']['self']] for f in h.get('files', [])]])
@@ -112,7 +113,8 @@ def zenodo(refs, out):
             if page * 25 >= d['hits']['total']: break
             page += 1
         done[str(y)] = rec; json.dump(done, open(fn, 'w'))
-        if len(done) % 20 == 0: print(f'   Zenodo: {len(done)} of {len(yrs)} years', flush=True)
+        if len(done) % 20 == 0: print(f'   Zenodo: {len(done)} of {len(yrs)} years, {sum(map(len, done.values()))} papers listed', flush=True)
+    if not sum(map(len, done.values())): raise RuntimeError('Zenodo listed no paper at all: the query is wrong, not the library empty')
     best = {}
     for y, rec in done.items():
         for i, t, yy, v, p, files in rec:
