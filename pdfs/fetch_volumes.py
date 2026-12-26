@@ -25,6 +25,33 @@ sw = importlib.import_module(next(f[:-3] for f in sorted(os.listdir(sys.path[0])
 PAGE_LIST = 'https://www.biodiversitylibrary.org/data/TSV/hosted/page.txt'
 
 
+class Resumed(io.RawIOBase):
+    """A long download read as a stream. A dropped line is taken up again at the byte reached; the end counts only when the
+    size the server gave has been read, so a list cut short is never taken for a whole one."""
+    def __init__(self, url, say): self.url, self.say, self.at, self.size, self.f, self.drops = url, say, 0, None, None, 0
+    def readable(self): return True
+    def open(self):
+        h = dict(sw.UA); h['Accept-Encoding'] = 'identity'
+        if self.at: h['Range'] = f'bytes={self.at}-'
+        self.f = urllib.request.urlopen(urllib.request.Request(self.url, headers=h), timeout=120)
+        if self.at and getattr(self.f, 'status', 206) != 206: raise RuntimeError('the server does not resume')
+        if self.size is None:
+            self.size = int(self.f.headers.get('Content-Length') or 0)
+            if not self.size: raise RuntimeError('the server gives no size: a cut list could not be told from a whole one')
+    def readinto(self, b):
+        while True:
+            try:
+                if self.f is None: self.open()
+                if self.at == self.size: return 0
+                d = self.f.read(len(b))
+                if d: b[:len(d)] = d; self.at += len(d); return len(d)
+                raise OSError('connection ended early')
+            except OSError as e:
+                self.drops += 1; self.f = None
+                if self.drops > 30: raise RuntimeError(f'30 drops, {self.at} of {self.size} bytes read') from e
+                self.say(f'  dropped at {self.at / 1e6:.0f} MB, taken up again'); time.sleep(10)
+
+
 class Fetch(sw.Sweep):
     def jobs(self, kind): return [j for j in json.load(open(os.path.join(self.d, 'jobs.json'))) if j['kind'] == kind]
 
@@ -114,14 +141,14 @@ class Fetch(sw.Sweep):
         keep = os.path.join(self.d, 'pages_of_our_volumes.tsv')
         if os.path.exists(keep): return list(csv.DictReader(open(keep), delimiter='\t'))
         rows = []; t = time.time(); n = 0
-        with urllib.request.urlopen(urllib.request.Request(PAGE_LIST, headers=sw.UA), timeout=300) as f:
-            size = int(f.headers.get('Content-Length') or 0); self.say(f'  reading BHL\'s page list ({size / 1e6:.0f} MB, not kept)')
+        raw = Resumed(PAGE_LIST, self.say); raw.open(); self.say(f'  reading BHL\'s page list ({raw.size / 1e6:.0f} MB, not kept)')
+        with io.BufferedReader(raw, 1 << 20) as f:
             s = io.TextIOWrapper(f, encoding='utf-8-sig', errors='replace', newline='\n'); head = s.readline().rstrip('\r\n').split('\t')
-            ix = {h: head.index(h) for h in ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber')}; got = 0
+            ix = {h: head.index(h) for h in ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber')}
             for line in s:
-                n += 1; c = line.rstrip('\r\n').split('\t'); got += len(line)
+                n += 1; c = line.rstrip('\r\n').split('\t')
                 if len(c) > max(ix.values()) and c[ix['ItemID']] in items: rows.append({h: c[i] for h, i in ix.items()})
-                if n % 10_000_000 == 0: self.say(f'  {n // 1_000_000} million pages read, {got / 1e6:.0f} MB, {len(rows)} of ours')
+                if n % 10_000_000 == 0: self.say(f'  {n // 1_000_000} million pages read, {raw.at / 1e6:.0f} of {raw.size / 1e6:.0f} MB, {len(rows)} of ours')
         if not rows: raise RuntimeError('no page of our volumes in the list: its form has changed')
         with open(keep + '.new', 'w', newline='') as o:
             w = csv.DictWriter(o, ('PageID', 'ItemID', 'SequenceOrder', 'PageNumber'), delimiter='\t', lineterminator='\n'); w.writeheader(); w.writerows(rows)
