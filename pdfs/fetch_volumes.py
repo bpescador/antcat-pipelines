@@ -11,9 +11,12 @@ from BHL's page table, read once out of its ZIP of all tables (only the rows of 
   2 direct  single addresses (direct.tsv: reference id, name, addresses in order)
   3 whole   whole books (Internet Archive PDF of the same scan)
   4 pages   the pages of an article or chapter as images, one folder per reference: pages/<id>__<volume>/p0001.jpg
+  5 choose  after 4: a page number can stand in a volume several times (each paper paged from 1; plates; two volumes that fit).
+            For those papers (87 of 287 on 26 Dec 2026) the first page of every place is read, and the one with the paper's
+            title is kept; a wrong run is moved to pages_wrong/. Not clear: undecided.tsv and candidates/, for a look by eye.
 Writes only in FOLDER; can be started again. A source that fails five times in a row is left out and named.
 
-  python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages]
+  python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages,choose]
 jobs.json: list of {id, kind: whole|pages, items: [[BHL item id, Internet Archive name], ...], first, last}
 """
 import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3, zipfile
@@ -178,10 +181,77 @@ class Fetch(sw.Sweep):
                 if b >= a and -1 <= d <= 8 and (best is None or d < best[0]): best = (d, a, b)
         return [(s, i) for s, i, p in pages if best[1] <= s <= best[2]] if best else None
 
-    def pages(self):
-        J = self.jobs('pages'); by = collections.defaultdict(list)
+    @classmethod
+    def spans(cls, pages, first, last):
+        """every place in one volume where the pages first..last can stand; two images of one page count once"""
+        out = []; at = [s for s, i, p in pages if (m := re.search(r'(\d+)\s*\]?$', p or '')) and int(m[1]) == first]
+        for a in at:
+            if out and a - out[-1][0][0] <= 2: continue
+            run = cls.span([x if x[0] == a or not re.search(r'(?<!\d)%d\s*\]?$' % first, x[2] or '') or first == last else (x[0], x[1], '') for x in pages if x[0] >= a], first, last)
+            if run and run[0][0] == a: out.append(run)
+        return out
+
+    def volumes(self, J):
+        by = collections.defaultdict(list)
         for x in self.page_rows({str(i) for j in J for i, _ in j['items']}): by[x['ItemID']].append((int(x['SequenceOrder']), x['PageID'], x['PageNumber']))
         for v in by.values(): v.sort()
+        return by
+
+    def picture(self, ia, seq, pid, f):
+        """one page image into f; '' or what went wrong"""
+        err = ''
+        for u in (f'https://archive.org/download/{ia}/page/n{seq - 1}_w1800.jpg', f'https://www.biodiversitylibrary.org/pageimage/{pid}'):
+            try:
+                self.net += self.get(u, f + '.part', 90) or 0
+                if open(f + '.part', 'rb').read(3) == b'\xff\xd8\xff': os.replace(f + '.part', f); return ''
+                err = 'not a picture'
+            except Exception as e: err = str(e)[:80]
+        if os.path.exists(f + '.part'): os.remove(f + '.part')
+        return err
+
+    # 5 ---- the right place where a page number occurs more than once
+    def choose(self):
+        J = self.jobs('pages'); by = self.volumes(J); ref = {r['id']: r for r in self.refs}; done = self.state.setdefault('choose', {}); c = collections.Counter(); self.bad = 0
+        have = subprocess.run(['tesseract', '--list-langs'], capture_output=True, timeout=30).stdout.decode().split(); lang = '+'.join(l for l in ('eng', 'fra', 'deu', 'ita', 'spa') if l in have)
+        if 'eng' not in lang: raise RuntimeError('tesseract has no English')
+        und = open(os.path.join(self.d, 'undecided.tsv'), 'a')
+        for n, j in enumerate(J, 1):
+            i = j['id']; places = [(ia, run) for item, ia in j['items'] for run in self.spans(by.get(str(item), []), j['first'], j['last'])]
+            if len(places) < 2 or done.get(i): continue
+            to = os.path.join(self.d, 'candidates', i); os.makedirs(to, exist_ok=True); score = []; err = ''
+            for k, (ia, run) in enumerate(places):
+                f = os.path.join(to, f'{k:02d}__{ia}__{run[0][0]}.jpg'); err = '' if os.path.exists(f) else self.picture(ia, *run[0], f)
+                if err: break
+                t = subprocess.run(['tesseract', f, '-', '-l', lang], capture_output=True, timeout=300).stdout.decode('utf8', 'replace'); t = sw.fold(t); time.sleep(.3)
+                score.append(sw.covered([w for w in ref[i]['_w'] if len(w) > 3], t) + .3 * (len(ref[i]['_a']) > 3 and ref[i]['_a'] in t.replace(' ', '')))
+            if self.fails(not err): self.say('  choose: STOPPED after five failures in a row:', err); break
+            if err: c['FAILED'] += 1; continue
+            o = sorted(range(len(score)), key=lambda k: -score[k]); best = o[0]
+            if score[best] < .6 or score[best] - score[o[1]] < .2:
+                und.write('\t'.join([i, ' '.join(f'{x:.2f}' for x in score), ref[i]['full'][:150]]) + '\n'); und.flush(); done[i] = 'undecided'; c['undecided'] += 1; self.save(); continue
+            ia, run = places[best]; now = next((q for item, a in j['items'] if (q := self.span(by.get(str(item), []), j['first'], j['last']))), None); d = os.path.join(self.d, 'pages')
+            if now == run and self.state.get('pages', {}).get(i) == 'got': done[i] = 'right before'; c['right before'] += 1; self.save(); continue
+            for x in [x for x in os.listdir(d) if x.startswith(i + '__')]:
+                w = os.path.join(self.d, 'pages_wrong'); os.makedirs(w, exist_ok=True); os.replace(os.path.join(d, x), os.path.join(w, f'{x}__{int(time.time())}'))
+            err = self.run_pages(i, ia, run); self.state.setdefault('pages', {})[i] = 'FAILED ' + err if err else 'got'
+            if not err: done[i] = 'other place taken'
+            c['FAILED' if err else 'other place taken'] += 1; self.save()
+            if self.net > self.cap: self.say('  size limit reached'); break
+            if n % 20 == 0: self.say(f'  choose: {n} of {len(J)}', dict(c), f'{self.net / 1e6:.0f} MB')
+        self.save(); self.say('  choose done:', dict(c), f'{self.net / 1e6:.0f} MB')
+
+    def run_pages(self, i, ia, run):
+        to = os.path.join(self.d, 'pages', f'{i}__{ia}'); os.makedirs(to, exist_ok=True)
+        for k, (seq, pid) in enumerate(run, 1):
+            f = os.path.join(to, f'p{k:04d}.jpg')
+            if os.path.exists(f): continue
+            err = self.picture(ia, seq, pid, f)
+            if err: return err
+            time.sleep(.4)
+        return ''
+
+    def pages(self):
+        J = self.jobs('pages'); by = self.volumes(J)
         done = self.state.setdefault('pages', {}); c = collections.Counter(); self.bad = 0
         lost = csv.writer(open(os.path.join(self.d, 'pages_not_found.tsv'), 'w', newline=''), delimiter='\t')
         for n, j in enumerate(J, 1):
@@ -190,19 +260,7 @@ class Fetch(sw.Sweep):
                 run = self.span(by.get(str(item), []), j['first'], j['last'])
                 if run: break
             if not run: lost.writerow([j['id'], j['first'], j['last'], ' '.join(i[1] for i in j['items'])]); done[j['id']] = 'page numbers not found'; c['page numbers not found'] += 1; continue
-            to = os.path.join(self.d, 'pages', f"{j['id']}__{ia}"); os.makedirs(to, exist_ok=True); err = ''
-            for k, (seq, pid) in enumerate(run, 1):
-                f = os.path.join(to, f'p{k:04d}.jpg')
-                if os.path.exists(f): continue
-                for u in (f'https://archive.org/download/{ia}/page/n{seq - 1}_w1800.jpg', f'https://www.biodiversitylibrary.org/pageimage/{pid}'):
-                    try:
-                        self.net += self.get(u, f + '.part', 90) or 0
-                        if open(f + '.part', 'rb').read(3) == b'\xff\xd8\xff': os.replace(f + '.part', f); err = ''; break
-                        err = 'not a picture'
-                    except Exception as e: err = str(e)[:80]
-                if os.path.exists(f + '.part'): os.remove(f + '.part')
-                if err: break
-                time.sleep(.4)
+            err = self.run_pages(j['id'], ia, run)
             done[j['id']] = 'FAILED ' + err if err else 'got'; c['FAILED' if err else 'got'] += 1
             if self.fails(not err): self.say('  pages: STOPPED after five failures in a row:', err); break
             if self.net > self.cap: self.say('  size limit reached'); break
@@ -214,7 +272,7 @@ def main():
     if len(sys.argv) < 2: sys.exit(__doc__)
     opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
     s = Fetch(os.path.expanduser(sys.argv[1]), float(opt('--max-mb', 5000)), '')
-    for k in opt('--only', 'mac,direct,whole,pages').split(','):
+    for k in opt('--only', 'mac,direct,whole,pages,choose').split(','):
         s.say('==', k)
         try: getattr(s, k)()
         except Exception as e: s.say('  FAILED', k, repr(e)[:200])
