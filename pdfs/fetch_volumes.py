@@ -314,7 +314,7 @@ class Fetch(sw.Sweep):
                 to = os.path.join(self.d, 'located', i, f'{r}__{ia}'); os.makedirs(to, exist_ok=True)
                 # wide margins: the text and the images of a volume can be 3 or more apart
                 q = [k for k in range(max(0, x - 6), y + 8)] if not how else list(range(x, y + 1))
-                if r and not how: q = q[:4]   # of a second or third place only its beginning
+                if r and not how: q = q[3:10]   # of a second or third place only its beginning
                 q = [k for k in q if not os.path.exists(os.path.join(to, f'n{k:04d}.jpg'))]
                 with concurrent.futures.ThreadPoolExecutor(3) as e: bad += sum(bool(z) for z in e.map(lambda k: self.picture(ia, k + 1, '0', os.path.join(to, f'n{k:04d}.jpg')), q))
             done[i] = f'{bad} pages failed' if bad else mark; c['FAILED' if bad else 'got'] += 1; self.save(); self.say(f'  locate {i}: {best[0][0]} {best[0][1]} images {best[0][2]}-{best[0][3]}' + (f', {bad} failed' if bad else ''))
