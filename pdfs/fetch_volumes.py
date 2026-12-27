@@ -289,13 +289,14 @@ class Fetch(sw.Sweep):
         return out
 
     def locate(self):
-        """locate.json: ids to look for, or {id: {"ia": name, "from": image, "to": image}} for a range settled by hand"""
+        """locate.json: ids to look for, or {id: {"ia": name, "from": image, "to": image}} (or a list of these) for ranges settled by hand"""
         J = {j['id']: j for j in self.jobs('pages')}; ref = {r['id']: r for r in self.refs}; done = self.state.setdefault('locate', {}); c = collections.Counter(); want = json.load(open(os.path.join(self.d, 'locate.json')))
         rep = open(os.path.join(self.d, 'located.tsv'), 'a')
         for i, how in want.items():
-            if done.get(i) == 'got': c['done before'] += 1; continue
+            mark = 'got ' + json.dumps(how, sort_keys=True) if how else 'got'
+            if done.get(i) == mark: c['done before'] += 1; continue
             j = J[i]; n = j['last'] - j['first'] + 1; best = []; err = ''
-            if how: best = [(9, how['ia'], how['from'], how['to'], 'range settled by hand')]
+            if how: best = [(9, h['ia'], h['from'], h['to'], 'range settled by hand') for h in (how if isinstance(how, list) else [how])]
             else:
                 w = [x for x in ref[i]['_w'] if len(x) > 3]; a = ref[i]['_a']
                 for item, ia in j['items']:
@@ -312,10 +313,10 @@ class Fetch(sw.Sweep):
                 if r and v < best[0][0] - .25: break
                 to = os.path.join(self.d, 'located', i, f'{r}__{ia}'); os.makedirs(to, exist_ok=True)
                 q = [k for k in range(max(0, x - 2), y + 4)] if not how else list(range(x, y + 1))
-                if r: q = q[:4]   # of a second or third place only its beginning
+                if r and not how: q = q[:4]   # of a second or third place only its beginning
                 q = [k for k in q if not os.path.exists(os.path.join(to, f'n{k:04d}.jpg'))]
                 with concurrent.futures.ThreadPoolExecutor(3) as e: bad += sum(bool(z) for z in e.map(lambda k: self.picture(ia, k + 1, '0', os.path.join(to, f'n{k:04d}.jpg')), q))
-            done[i] = f'{bad} pages failed' if bad else 'got'; c['FAILED' if bad else 'got'] += 1; self.save(); self.say(f'  locate {i}: {best[0][0]} {best[0][1]} images {best[0][2]}-{best[0][3]}' + (f', {bad} failed' if bad else ''))
+            done[i] = f'{bad} pages failed' if bad else mark; c['FAILED' if bad else 'got'] += 1; self.save(); self.say(f'  locate {i}: {best[0][0]} {best[0][1]} images {best[0][2]}-{best[0][3]}' + (f', {bad} failed' if bad else ''))
             if self.net > self.cap: self.say('  size limit reached'); break
         self.save(); self.say('  locate done:', dict(c), f'{self.net / 1e6:.0f} MB')
 
