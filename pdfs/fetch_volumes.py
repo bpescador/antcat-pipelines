@@ -14,6 +14,7 @@ from BHL's page table, read once out of its ZIP of all tables (only the rows of 
   5 choose  after 4: a page number can stand in a volume several times (each paper paged from 1; plates; two volumes that fit).
             For those papers (87 of 287 on 26 Dec 2026) the first page of every place is read, and the one with the paper's
             title is kept; a wrong run is moved to pages_wrong/. Not clear: undecided.tsv and candidates/, for a look by eye.
+  6 chosen  (only when named in --only) the places settled by eye: chosen.json {reference id: candidate image name}.
 Writes only in FOLDER; can be started again. A source that fails five times in a row is left out and named.
 
   python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages,choose]
@@ -239,6 +240,23 @@ class Fetch(sw.Sweep):
             if self.net > self.cap: self.say('  size limit reached'); break
             if n % 20 == 0: self.say(f'  choose: {n} of {len(J)}', dict(c), f'{self.net / 1e6:.0f} MB')
         self.save(); self.say('  choose done:', dict(c), f'{self.net / 1e6:.0f} MB')
+
+    def chosen(self):
+        """chosen.json {reference id: name of its right candidate image}, settled by eye: fetch that run in place of the present one"""
+        J = {j['id']: j for j in self.jobs('pages')}; by = self.volumes(list(J.values())); done = self.state.setdefault('chosen', {}); c = collections.Counter()
+        for i, name in json.load(open(os.path.join(self.d, 'chosen.json'))).items():
+            if done.get(i) == name: c['done before'] += 1; continue
+            _, ia, seq = os.path.splitext(name)[0].split('__'); j = J[i]
+            run = next((r for item, a in j['items'] if a == ia for r in self.spans(by.get(str(item), []), j['first'], j['last']) if r[0][0] == int(seq)), None)
+            if not run: self.say('  chosen: no such place', i, name); c['FAILED'] += 1; continue
+            d = os.path.join(self.d, 'pages')
+            for x in [x for x in os.listdir(d) if x.startswith(i + '__')] if done.get(i) != 'part ' + name else []:
+                w = os.path.join(self.d, 'pages_wrong'); os.makedirs(w, exist_ok=True); os.replace(os.path.join(d, x), os.path.join(w, f'{x}__{int(time.time())}'))
+            err = self.run_pages(i, ia, run); done[i] = 'part ' + name if err else name; c['FAILED' if err else 'got'] += 1
+            if err: self.say('  chosen:', i, err)
+            else: self.state.setdefault('pages', {})[i] = 'got'
+            self.save()
+        self.say('  chosen done:', dict(c))
 
     def run_pages(self, i, ia, run):
         to = os.path.join(self.d, 'pages', f'{i}__{ia}'); os.makedirs(to, exist_ok=True)
