@@ -312,7 +312,8 @@ class Fetch(sw.Sweep):
             for r, (v, ia, x, y, why) in enumerate(best):
                 if r and v < best[0][0] - .25: break
                 to = os.path.join(self.d, 'located', i, f'{r}__{ia}'); os.makedirs(to, exist_ok=True)
-                q = [k for k in range(max(0, x - 2), y + 4)] if not how else list(range(x, y + 1))
+                # wide margins: the text and the images of a volume can be 3 or more apart
+                q = [k for k in range(max(0, x - 6), y + 8)] if not how else list(range(x, y + 1))
                 if r and not how: q = q[:4]   # of a second or third place only its beginning
                 q = [k for k in q if not os.path.exists(os.path.join(to, f'n{k:04d}.jpg'))]
                 with concurrent.futures.ThreadPoolExecutor(3) as e: bad += sum(bool(z) for z in e.map(lambda k: self.picture(ia, k + 1, '0', os.path.join(to, f'n{k:04d}.jpg')), q))
