@@ -15,12 +15,15 @@ from BHL's page table, read once out of its ZIP of all tables (only the rows of 
             For those papers (87 of 287 on 26 Dec 2026) the first page of every place is read, and the one with the paper's
             title is kept; a wrong run is moved to pages_wrong/. Not clear: undecided.tsv and candidates/, for a look by eye.
   6 chosen  (only when named in --only) the places settled by eye: chosen.json {reference id: candidate image name}.
+  7 locate  (only when named in --only) papers whose volume has no page labels at BHL, or only running numbers (Zoological
+            Magazine, Tokyo: labels 55 and 97 pages off, two wrong papers on 26 Dec 2026): the place comes from the volume's
+            own text, by title words, author and printed page numbers; pages into located/<id>/ for a look by eye.
 Writes only in FOLDER; can be started again. A source that fails five times in a row is left out and named.
 
   python3 fetch_volumes.py FOLDER [--max-mb 5000] [--only mac,direct,whole,pages,choose]
 jobs.json: list of {id, kind: whole|pages, items: [[BHL item id, Internet Archive name], ...], first, last}
 """
-import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3, zipfile
+import collections, concurrent.futures, csv, gzip, html, io, json, os, re, shutil, subprocess, sys, tempfile, time, sqlite3, zipfile
 import urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -257,6 +260,64 @@ class Fetch(sw.Sweep):
             else: self.state.setdefault('pages', {})[i] = 'got'
             self.save()
         self.say('  chosen done:', dict(c))
+
+    # 7 ---- places found by the volume's own text, where BHL's page labels are missing or are running numbers only
+    def volume_text(self, ia):
+        """the Internet Archive's text of a volume, one string per image, first image first"""
+        d = os.path.join(self.d, 'volume_text'); os.makedirs(d, exist_ok=True); keep = os.path.join(d, ia + '.json')
+        if os.path.exists(keep): return json.load(open(keep))
+        u = f'https://archive.org/download/{ia}/{ia}'; t = os.path.join(d, ia + '.part')
+        try:
+            self.net += self.get(u + '_hocr_pageindex.json.gz', t, 120, 1) or 0; ix = json.loads(gzip.open(t).read())
+            self.net += self.get(u + '_hocr_searchtext.txt.gz', t, 300, 2) or 0; raw = gzip.open(t).read().decode('utf8', 'replace'); P = [raw[x[0]:x[1]] for x in ix]
+        except Exception:
+            self.net += self.get(u + '_djvu.xml', t, 900, 2) or 0
+            P = [' '.join('\n' + ' '.join(html.unescape(w) for w in re.findall(r'<WORD[^>]*>([^<]*)</WORD>', l)) for l in re.findall(r'<LINE>(.*?)</LINE>', o, re.S))
+                 for o in re.findall(r'<OBJECT.*?</OBJECT>', open(t, encoding='utf8', errors='replace').read(), re.S)]
+        os.remove(t)
+        if len(P) < 10: raise RuntimeError(f'only {len(P)} pages of text')
+        with open(keep + '.new', 'w') as f: json.dump(P, f, ensure_ascii=False)
+        os.replace(keep + '.new', keep); return P
+
+    @staticmethod
+    def printed(P, first, reach=15):
+        """[(support, image index)] where the printed page `first` stands: the pages around it carry the numbers that belong there"""
+        num = [{int(x) for l in ([x for x in p.split('\n') if x.strip()] or [''])[:3] + ([x for x in p.split('\n') if x.strip()] or [''])[-3:] for x in re.findall(r'(?<!\d)\d{1,4}(?!\d)', l)} for p in P]
+        out = []
+        for k in range(len(P)):
+            n = sum((first + j) in num[k + j] for j in range(-reach, reach + 1) if 0 <= k + j < len(P) and first + j > 0); out.append((n, k))
+        return out
+
+    def locate(self):
+        """locate.json: ids to look for, or {id: {"ia": name, "from": image, "to": image}} for a range settled by hand"""
+        J = {j['id']: j for j in self.jobs('pages')}; ref = {r['id']: r for r in self.refs}; done = self.state.setdefault('locate', {}); c = collections.Counter(); want = json.load(open(os.path.join(self.d, 'locate.json')))
+        rep = open(os.path.join(self.d, 'located.tsv'), 'a')
+        for i, how in want.items():
+            if done.get(i) == 'got': c['done before'] += 1; continue
+            j = J[i]; n = j['last'] - j['first'] + 1; best = []; err = ''
+            if how: best = [(9, how['ia'], how['from'], how['to'], 'range settled by hand')]
+            else:
+                w = [x for x in ref[i]['_w'] if len(x) > 3]; a = ref[i]['_a']
+                for item, ia in j['items']:
+                    try: P = self.volume_text(ia)
+                    except Exception as e: err = str(e)[:90]; self.say('  locate: no text of', ia, err); continue
+                    sup = {k: m for m, k in self.printed(P, j['first'])}
+                    for k, p in enumerate(P):
+                        t = sw.fold(p); v = sw.covered(w, t) + .3 * (len(a) > 3 and a in t.replace(' ', '')) + .5 * min(1, sup[k] / 8); best.append((round(v, 2), ia, k, min(len(P) - 1, k + n - 1), f'words and author, page numbers near it: {sup[k]}'))
+                best.sort(key=lambda x: (-x[0], x[1], x[2])); best = best[:3]
+            if not best: c['no text'] += 1; continue
+            for x in best: rep.write('\t'.join([i, *map(str, x), ref[i]['full'][:120]]) + '\n')
+            rep.flush(); bad = 0
+            for r, (v, ia, x, y, why) in enumerate(best):
+                if r and v < best[0][0] - .25: break
+                to = os.path.join(self.d, 'located', i, f'{r}__{ia}'); os.makedirs(to, exist_ok=True)
+                q = [k for k in range(max(0, x - 2), y + 4)] if not how else list(range(x, y + 1))
+                if r: q = q[:4]   # of a second or third place only its beginning
+                q = [k for k in q if not os.path.exists(os.path.join(to, f'n{k:04d}.jpg'))]
+                with concurrent.futures.ThreadPoolExecutor(3) as e: bad += sum(bool(z) for z in e.map(lambda k: self.picture(ia, k + 1, '0', os.path.join(to, f'n{k:04d}.jpg')), q))
+            done[i] = f'{bad} pages failed' if bad else 'got'; c['FAILED' if bad else 'got'] += 1; self.save(); self.say(f'  locate {i}: {best[0][0]} {best[0][1]} images {best[0][2]}-{best[0][3]}' + (f', {bad} failed' if bad else ''))
+            if self.net > self.cap: self.say('  size limit reached'); break
+        self.save(); self.say('  locate done:', dict(c), f'{self.net / 1e6:.0f} MB')
 
     def run_pages(self, i, ia, run):
         to = os.path.join(self.d, 'pages', f'{i}__{ia}'); os.makedirs(to, exist_ok=True)
