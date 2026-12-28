@@ -19,6 +19,10 @@ genus-group names, status citations, type material. Runbook:
 `bolton/BOLTON_SYNC_RUNBOOK.md` (v2 — supersedes v1; lessons from the July
 2026 run in `bolton/CHANGELOG_ENTRY.md`).
 
+**Type material history** (`type_history/`). The write routine for type material records in
+TaxonWorks and the register of every deletion and change, with the complete original records.
+Guide: `type_history/README.md`.
+
 **AntWeb type specimens ⇄ AntCat protonyms** (`antweb_types/`). Finds AntWeb
 type specimens whose codes are missing from AntCat protonyms, routes them to
 the protonym, and drafts the text to add; lists rank, misplacement and name

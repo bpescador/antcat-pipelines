@@ -63,6 +63,11 @@ is the rules of engagement.
    append-ordering bug, wrong-terminal executions). Don't silently override
    them, and don't silently obey either.
 
+11. **Type material in TaxonWorks is changed only through `type_history/`** (Brian, 27 Dec 2026): the
+   routine archives the complete original record before it writes, holds a record it cannot archive and
+   goes on with the others, and adds every change to the Type Material History Register. No direct
+   DELETE or PATCH of a type material record. A specimen that requires review keeps its record.
+
 ## Session pattern
 
 Start: `git pull`, `pip install -r requirements.txt` if the smoke env check
