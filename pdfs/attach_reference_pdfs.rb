@@ -8,7 +8,9 @@
 # ones. One by one through the site form is too slow and stops at 10 MB through the agent's browser.
 #
 # Run by pdfs/run_pdf_upload.sh (dump, check, canary, ten, the rest). Env:
-#   PDF_DIR  folder below /app with manifest.tsv (reference_id, file_name, md5, bytes; one header line) and the files
+#   PDF_DIR  folder below /app with manifest.tsv (reference_id, file_name, md5, bytes; one header line) and the files.
+#            A fifth column, access, may say who can open the PDF: always_free (the paper states an open licence),
+#            always_sign_in, or by_age; empty or no column = AntCat's default, by_age (28 Dec 2026).
 #   MODE     check (default; writes nothing) | write
 #   ONLY     reference ids, comma separated: only these rows (canary, batch)
 #   FILES    skip = do not look at the files (staging has none: it only proves the script runs)
@@ -47,7 +49,8 @@ counts = Hash.new(0)
 log_path = DIR.join("attach_#{MODE}_#{uuid}.tsv")
 File.open(log_path, 'w') do |log|
   log.puts %w[result reference_id file detail].join("\t")
-  rows.each do |rid, name, md5, bytes|
+  rows.each do |rid, name, md5, bytes, access|
+    access = access.to_s.strip
     result, detail =
       begin
         ref = Reference.find_by(id: rid)
@@ -58,6 +61,8 @@ File.open(log_path, 'w') do |log|
           ['held', "has a document already: #{ref.document.file_file_name.presence || ref.document.url}"]
         elsif !NAME_OK.match?(name.to_s)
           ['rejected', 'file name']
+        elsif access != '' && !ReferenceDocument::ACCESS_LABELS.key?(access)
+          ['rejected', "access #{access}"]
         elsif SKIP_FILES
           ['would_write', 'files not looked at here']
         elsif !File.file?(path)
@@ -69,9 +74,10 @@ File.open(log_path, 'w') do |log|
         elsif File.binread(path, 5) != '%PDF-'
           ['rejected', 'not a PDF']
         elsif MODE == 'check'
-          ['would_write', "#{bytes} bytes"]
+          ['would_write', "#{bytes} bytes#{", #{access}" if access != ''}"]
         else
           document = ReferenceDocument.new(reference: ref)
+          document.access = access if access != ''
           File.open(path, 'rb') do |io|
             document.file = io
             document.save!

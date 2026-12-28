@@ -20,7 +20,8 @@
 # (a rerun holds what is already on AntCat: "has a document already").
 #
 # Usage: bash run_pdf_upload.sh UPLOAD_DIR TAG
-#   UPLOAD_DIR  manifest.tsv (reference_id, file_name, md5, bytes) and the PDFs, named [a-z0-9_-]+.pdf
+#   UPLOAD_DIR  manifest.tsv (reference_id, file_name, md5, bytes[, access]) and the PDFs, named [a-z0-9_-]+.pdf
+#               access: always_free for a paper that states an open licence; else leave it empty
 #   TAG         letters, digits and _
 set -euo pipefail
 test "$(uname)" = Darwin || { echo "Run this on the Mac."; exit 1; }
@@ -37,7 +38,7 @@ CANARY=$(sed -n 2p "$SRC/manifest.tsv" | cut -f1); BATCH=$(sed -n 3,12p "$SRC/ma
 echo "runner $(basename "$RB") $RMD5; $N PDFs, $((BYTES / 1000000)) MB; tag $TAG; canary reference $CANARY"
 
 echo "===== 1 the files on the Mac against the manifest"
-tail -n +2 "$SRC/manifest.tsv" | while IFS=$'\t' read -r rid name sum bytes; do
+tail -n +2 "$SRC/manifest.tsv" | while IFS=$'\t' read -r rid name sum bytes _; do
   test "$(md5 -q "$SRC/$name")" = "$sum" || { echo "md5 differs or file missing: $name"; exit 1; }
 done
 echo "all $N files match"
@@ -103,9 +104,11 @@ trap 'if [ "$HELD" = 1 ]; then remote $PR unhold || echo "COULD NOT remove the p
 stop() { echo "$1"; exit 0; }   # the EXIT trap removes the hold
 SITE=${ANTCAT_SITE:-https://antcat.org}
 # livecheck FILE pages|download : every "written" row of FILE must show its own document, and no other, on its public
-# page; with download the PDF is also fetched from the site and its md5 compared with the manifest
+# page; with download the PDF is also fetched from the site and its md5 compared with the manifest. A PDF that AntCat
+# shows only to signed-in users answers with the sign-in page (28 Dec 2026): that is right, unless the manifest says
+# always_free; its bytes in storage were read back when it was written.
 livecheck() {
-  local n=0 bad=0 res rid name detail doc links want got
+  local n=0 bad=0 closed=0 res rid name detail doc links want got end
   while IFS=$'\t' read -r res rid name detail; do
     case "$res" in *written) ;; *) continue;; esac
     doc=$(printf '%s' "$detail" | sed -n 's/^document \([0-9][0-9]*\) .*/\1/p'); n=$((n + 1))
@@ -113,12 +116,16 @@ livecheck() {
     if [ -z "$doc" ] || [ "$links" != "documents/$doc/$name" ]; then echo "  NOT RIGHT: reference $rid shows '$links', expected documents/$doc/$name"; bad=$((bad + 1)); continue; fi
     if [ "$2" = download ]; then
       want=$(awk -F'\t' -v i="$rid" '$1 == i {print $3}' "$SRC/manifest.tsv")
-      got=$(curl -fsSL -m 600 --retry 3 "$SITE/$links" -o "$L/.live.pdf" && md5 -q "$L/.live.pdf" || echo none); rm -f "$L/.live.pdf"
-      [ "$got" = "$want" ] || { echo "  NOT RIGHT: the PDF of reference $rid from the site has md5 $got, manifest $want"; bad=$((bad + 1)); }
+      end=$(curl -fsSL -m 600 --retry 3 -w '%{url_effective}' "$SITE/$links" -o "$L/.live.pdf" || echo none)
+      got=$(md5 -q "$L/.live.pdf" 2>/dev/null || echo none); rm -f "$L/.live.pdf"
+      if [ "${end%%\?*}" = "$SITE/users/sign_in" ]; then
+        closed=$((closed + 1))
+        if awk -F'\t' -v i="$rid" '$1 == i && $5 == "always_free" {f = 1} END {exit !f}' "$SRC/manifest.tsv"; then echo "  NOT RIGHT: reference $rid is always_free, but its PDF asks for a sign-in"; bad=$((bad + 1)); fi
+      else [ "$got" = "$want" ] || { echo "  NOT RIGHT: the PDF of reference $rid from the site has md5 $got, manifest $want"; bad=$((bad + 1)); }; fi
     fi
     sleep 0.3
   done < "$1"
-  echo "live check: $n pages read, $bad not right"
+  echo "live check: $n pages read, $bad not right$([ "$closed" = 0 ] || echo ", $closed open only after sign-in")"
   [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]
 }
 getlogs() { remote "$1" logs > "$L/.sum"; scp -q "$1:$T/${D}_logs_$2.tgz" "$L/"; test "$(md5 -q "$L/${D}_logs_$2.tgz")" = "$(cat "$L/.sum")" && echo "logs on the Mac, md5 equal: $L/${D}_logs_$2.tgz"; rm -f "$L/.sum"; }
