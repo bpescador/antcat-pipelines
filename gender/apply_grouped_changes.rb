@@ -128,10 +128,11 @@ ADD_KEYS = %w[type object_protonym_id object_taxon_id reference_id ref_key pages
 # primary_type_information_taxt, secondary_type_information_taxt, type_notes_taxt: added 8 Dec 2026 (Brian's yes) for
 # the corrections from Bradley Reynolds's type-specimen workbooks. Written only from the exact old value; AntCat's taxt
 # cleanup runs on save, and a stored text that differs from `new` rejects the group (nothing of it is kept).
+# locality: the country line of the protonym, added 28 Dec 2026, so that it follows a corrected type locality.
 PROTONYM_FIELDS = %w[gender_agreement_type part_of_speech_basis interpretation_status masculine_epithet
                      feminine_epithet neuter_epithet spelling_basis etymology_taxt etymology_source
                      etymology_pages etymology_translation etymology_derivation notes_taxt
-                     primary_type_information_taxt secondary_type_information_taxt type_notes_taxt].freeze
+                     primary_type_information_taxt secondary_type_information_taxt type_notes_taxt locality].freeze
 SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TAXON_NAME_SUMMARY'],
             'protonym' => ENV['PROTONYM_SUMMARY'], 'taxon_delete' => ENV['TAXON_DELETE_SUMMARY'],
             'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'],
