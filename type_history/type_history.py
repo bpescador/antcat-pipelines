@@ -211,7 +211,7 @@ def review_list(rows):
         last[k] = r
     out = []
     for k, r in last.items():
-        if r['assessment_after'] != REVIEW:
+        if not r["assessment_after"].endswith(REVIEW):  # an operation may write "type status requires review"
             continue
         d = deleted.get(k) if not there[k] else None
         s = d or r
