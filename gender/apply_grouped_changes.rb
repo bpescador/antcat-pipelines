@@ -79,6 +79,7 @@
 #                     statement the cited page does not support. Same exact old value; a citation must have a reference
 #                     and pages, and the protonym must keep at least one other history item.
 #   kind reference_field also takes pagination.
+#   CITATION_DELETE_TYPES also has CombinationIn and AsRankOf (29 Dec 2026, block 83: repeated lines with the wrong paper).
 #   kind reference_bolton_key record_id = reference id; field bolton_key; label = its key. Keys are unique, so all keys of
 #                     the group are taken off first and then set: two references can exchange keys in one group.
 #   kind reference_section_citation record_id = reference_sections id; field references_taxt; label = the taxon's name; old
@@ -127,7 +128,7 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor] }.freeze
 CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position].freeze
 STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
-CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf].freeze
+CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn AsRankOf].freeze
 DELETE_STRUCTURED_TYPES = (%w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy] +
                            CITATION_DELETE_TYPES).freeze
 DELETE_KINDS = %w[history_item_delete protonym_delete].freeze
