@@ -75,6 +75,9 @@
 #                     has that name and that authorship reference, so a page can never land on another paper. The new
 #                     value starts with a page number and keeps everything after the first page as it was (figures).
 #   Added 29 Dec 2026 by AntCat: Reference PDFs (Brian's go to correct the wrong Bolton keys and the "references" sections):
+#   kind history_item_delete with field structured also takes one citation of a line (CITATION_DELETE_TYPES), for a
+#                     statement the cited page does not support. Same exact old value; a citation must have a reference
+#                     and pages, and the protonym must keep at least one other history item.
 #   kind reference_field also takes pagination.
 #   kind reference_bolton_key record_id = reference id; field bolton_key; label = its key. Keys are unique, so all keys of
 #                     the group are taken off first and then set: two references can exchange keys in one group.
@@ -124,7 +127,9 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor] }.freeze
 CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position].freeze
 STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
-DELETE_STRUCTURED_TYPES = %w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy].freeze
+CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf].freeze
+DELETE_STRUCTURED_TYPES = (%w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy] +
+                           CITATION_DELETE_TYPES).freeze
 DELETE_KINDS = %w[history_item_delete protonym_delete].freeze
 REFERENCE_CACHES = %w[key_with_suffixed_year_cache plain_text_cache expanded_reference_cache].freeze
 # Lines a citation may be added to (history_item_add): the kinds that are a list of citations for one statement.
@@ -520,6 +525,11 @@ groups.each do |group, grows|
           raise Reject, "history item #{hi.id}: is #{stored}, not #{r['old']}" unless stored == r['old']
           raise Reject, "history item #{hi.id}: a #{hi.type} item is not deleted here" unless DELETE_STRUCTURED_TYPES.include?(hi.type)
           raise Reject, "history item #{hi.id}: has taxt" if hi.taxt.present?
+          if CITATION_DELETE_TYPES.include?(hi.type)
+            raise Reject, "history item #{hi.id}: a citation without reference or pages" if hi.reference_id.blank? || hi.pages.blank?
+            raise Reject, "history item #{hi.id}: the only history item of its protonym" unless
+              HistoryItem.where(protonym_id: hi.protonym_id).where.not(id: hi.id).exists?
+          end
         else
           raise Reject, "history item #{hi.id}: taxt is not the expected old value" unless same?(hi.taxt, r['old'])
         end
