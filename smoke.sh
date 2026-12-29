@@ -54,6 +54,10 @@ rows = [
 r, _ = B(rows, ix, 6)
 assert r == {'1': '3', '2': '4'}, r
 PY
+# grouped runner (29 Dec 2026): Bolton keys are taken off before they are set (two references can exchange keys);
+# a citation in a "references" section is replaced only when it stands there exactly once
+grep -q "reference_bolton_key' => %w\[bolton_key\]" gender/apply_grouped_changes.rb && grep -q 'times, not once' gender/apply_grouped_changes.rb \
+  || { echo "TRIPWIRE: Bolton key or section citation safeguard missing from apply_grouped_changes.rb"; fail=1; }
 # grouped runner safeguards (2026-11-22): type links only within one protonym and to a valid taxon; names without
 # recorded forms still checked after a genus gender change
 grep -q 'have different protonyms' gender/apply_grouped_changes.rb && grep -q 'not a valid species-group taxon' gender/apply_grouped_changes.rb \

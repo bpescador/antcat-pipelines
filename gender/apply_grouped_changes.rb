@@ -74,6 +74,13 @@
 #                     citation record, with its reference). label = "<name>|<reference id>": held unless the protonym
 #                     has that name and that authorship reference, so a page can never land on another paper. The new
 #                     value starts with a page number and keeps everything after the first page as it was (figures).
+#   Added 29 Dec 2026 by AntCat: Reference PDFs (Brian's go to correct the wrong Bolton keys and the "references" sections):
+#   kind reference_field also takes pagination.
+#   kind reference_bolton_key record_id = reference id; field bolton_key; label = its key. Keys are unique, so all keys of
+#                     the group are taken off first and then set: two references can exchange keys in one group.
+#   kind reference_section_citation record_id = reference_sections id; field references_taxt; label = the taxon's name; old
+#                     and new = one citation, "{ref 1}: 6 (larvae)": held unless old stands exactly once in the section
+#                     (not followed by another digit) and both references exist. The rest of the section is not touched.
 # `label` is the record's name as AntCat has it (the taxon's or protonym's name before the run).
 #
 # A group is held (nothing in it written) when any of its rows fails: record or label differs, the stored value is
@@ -107,7 +114,8 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'type_name_taxon' => %w[taxon_id], 'history_item_taxt' => %w[taxt],
                 'history_item_add' => %w[citation],
                 'taxon_field' => %w[current_taxon_id subfamily_id original_combination protonym_id],
-                'reference_field' => %w[year year_suffix stated_year date],
+                'reference_field' => %w[year year_suffix stated_year date pagination],
+                'reference_bolton_key' => %w[bolton_key], 'reference_section_citation' => %w[references_taxt],
                 'history_item_move' => %w[protonym_id], 'history_item_delete' => %w[taxt structured],
                 'protonym_delete' => %w[name],
                 'protonym_authorship' => %w[pages],
@@ -137,7 +145,9 @@ SUMMARY = { 'name_gender' => ENV['NAME_GENDER_SUMMARY'], 'taxon_name' => ENV['TA
             'protonym' => ENV['PROTONYM_SUMMARY'], 'taxon_delete' => ENV['TAXON_DELETE_SUMMARY'],
             'type_name_taxon' => ENV['TYPE_NAME_TAXON_SUMMARY'], 'history_item_taxt' => ENV['HISTORY_ITEM_TAXT_SUMMARY'],
             'history_item_add' => ENV['HISTORY_ITEM_ADD_SUMMARY'], 'taxon_field' => ENV['TAXON_FIELD_SUMMARY'],
-            'reference_field' => ENV['REFERENCE_FIELD_SUMMARY'], 'history_item_move' => ENV['HISTORY_ITEM_MOVE_SUMMARY'],
+            'reference_field' => ENV['REFERENCE_FIELD_SUMMARY'],
+            'reference_bolton_key' => ENV['REFERENCE_BOLTON_KEY_SUMMARY'],
+            'reference_section_citation' => ENV['REFERENCE_SECTION_CITATION_SUMMARY'], 'history_item_move' => ENV['HISTORY_ITEM_MOVE_SUMMARY'],
             'history_item_delete' => ENV['HISTORY_ITEM_DELETE_SUMMARY'],
             'protonym_delete' => ENV['PROTONYM_DELETE_SUMMARY'], 'taxon_status' => ENV['TAXON_STATUS_SUMMARY'],
             'history_item' => ENV['HISTORY_ITEM_SUMMARY'], 'protonym_authorship' => ENV['PROTONYM_AUTHORSHIP_SUMMARY'],
@@ -177,8 +187,12 @@ rows.select { |r| r['kind'] == 'history_item_add' }.each do |r|
   abort "history_item_add #{r['record_id']}: type #{spec['type']} not allowed" unless ADD_TYPES.include?(spec['type'])
   abort "history_item_add #{r['record_id']}: no pages" if spec['pages'].to_s.strip.empty?
 end
-# several citations or items may be added to one protonym: those rows differ in `new`
-dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field'], %w[history_item_add history_item_create].include?(r['kind']) ? r['new'] : nil] }
+rows.select { |r| r['kind'] == 'reference_section_citation' }.each do |r|
+  abort "reference_section_citation #{r['record_id']}: old and new must each be one citation" unless
+    [r['old'], r['new']].all? { |c| c.match?(/\A\{ref \d+\}: \d[^;{}]*\z/) }
+end
+# several citations or items may be added to one protonym: those rows differ in `new`; a section may have several citations
+dup = rows.group_by { |r| [r['kind'], r['record_id'], r['field'], %w[history_item_add history_item_create reference_section_citation].include?(r['kind']) ? r['new'] : nil] }
           .select { |_, v| v.size > 1 }.keys
 abort "Duplicate rows for #{dup.first.inspect}" if dup.any?
 groups = rows.group_by { |r| r['group'] }
@@ -438,6 +452,46 @@ groups.each do |group, grows|
         raise Reject, "reference #{rid}: stored key differs" unless ref.key_with_suffixed_year_cache == new_key
         details[rid] = "key #{key} -> #{new_key}" if new_key != key
         ref.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['reference_field']).update_columns(automated_edit: true)
+      end
+
+      key_rows = grows.select { |r| r['kind'] == 'reference_bolton_key' }
+      key_refs = key_rows.to_h do |r|
+        ref = Reference.find_by(id: r['record_id'].to_i) or raise Reject, "reference #{r['record_id']} not found"
+        key = ref.key_with_suffixed_year_cache
+        raise Reject, "reference #{ref.id}: key is #{key}, not #{r['label']}" unless key == r['label']
+        raise Reject, "reference #{ref.id}: Bolton key is #{ref.bolton_key.inspect}, not #{r['old']}" unless same?(ref.bolton_key, r['old'])
+        [r, ref]
+      end
+      key_refs.each do |r, ref|
+        next if r['old'].empty?
+        ref.bolton_key = nil
+        check_save!(ref, %w[bolton_key], REFERENCE_CACHES)
+      end
+      key_refs.each do |r, ref|
+        unless r['new'].empty?
+          ref.bolton_key = r['new']
+          check_save!(ref, %w[bolton_key], REFERENCE_CACHES)
+        end
+        raise Reject, "reference #{ref.id}: stored Bolton key differs" unless same?(Reference.find(ref.id).bolton_key, r['new'])
+        details[ref.id] = "Bolton key #{r['old'].empty? ? '(none)' : r['old']} -> #{r['new'].empty? ? '(none)' : r['new']}"
+        ref.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['reference_bolton_key']).update_columns(automated_edit: true)
+      end
+
+      grows.select { |r| r['kind'] == 'reference_section_citation' }.group_by { |r| r['record_id'].to_i }.each do |sid, srows|
+        section = ReferenceSection.find_by(id: sid) or raise Reject, "reference section #{sid} not found"
+        text = section.references_taxt.to_s
+        srows.each do |r|
+          raise Reject, "section #{sid}: taxon is #{section.taxon.name.name}, not #{r['label']}" unless section.taxon.name.name == r['label']
+          raise Reject, "section #{sid}: a reference of #{r['new']} not found" unless Reference.exists?(id: r['new'][/\d+/].to_i)
+          one = /#{Regexp.escape(r['old'])}(?!\d)/
+          raise Reject, "section #{sid}: #{r['old']} stands there #{text.scan(one).size} times, not once" unless text.scan(one).size == 1
+          text = text.sub(one) { r['new'] }
+        end
+        section.references_taxt = text
+        check_save!(section, %w[references_taxt])
+        raise Reject, "section #{sid}: stored text differs" unless same?(ReferenceSection.find(sid).references_taxt, text)
+        details[sid] = srows.map { |r| "#{r['old']} -> #{r['new']}" }.join('; ')
+        section.create_activity(Activity::UPDATE, bot, edit_summary: SUMMARY['reference_section_citation']).update_columns(automated_edit: true)
       end
 
       grows.select { |r| r['kind'] == 'history_item_move' }.each do |r|
