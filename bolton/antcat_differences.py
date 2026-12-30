@@ -49,6 +49,7 @@ RUNS = {
     'cite_20261229': ('2026-12-29', READ + 'wrong paper or page, or a repeated line whose right twin stays'),
     'cite84_20261229': ('2026-12-29', READ + 'the name stands on the page before or after the one cited'),
     'cite85_20261229': ('2026-12-29', READ + 'page corrected, or the citation belongs to another name and stands there'),
+    'cite86_20261229': ('2026-12-29', READ + 'species or subspecies as the page has it; page corrected; or the citation stands on the right name'),
 }
 
 

@@ -273,7 +273,7 @@ said before, what it says now, why, when. Before any comparison with a new NGC e
 python3 bolton/antcat_differences.py --logs ~/antcat/taxonworks_sync/etymology_write_logs \
   --exports <older export prefixes, oldest first> <newest export prefix> \
   --hand ~/antcat/bolton_differences/changes_by_hand.tsv \
-  --reasons ~/antcat/literature/statement_check_20261229/reasons_block7[678].tsv \
+  --reasons ~/antcat/literature/statement_check_20261229/reasons_block7[678].tsv ~/antcat/literature/statement_check_20261229/reasons_block86_items.tsv \
   --out ~/antcat/bolton_differences/antcat_changes_register.tsv
 PYTHONPATH=. python3 bolton/compare_history.py --ngc <parse_bolton out>/bolton_species_blocks.jsonl \
   --antcat <newest export prefix> --decided ~/antcat/bolton_differences/antcat_changes_register.tsv --out <run_dir>
