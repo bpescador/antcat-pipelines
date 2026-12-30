@@ -263,6 +263,31 @@ Record the match rates. 2026 baselines to compare against:
 A materially lower rate next run means something changed in the input, not that the catalogues
 diverged. Investigate before proceeding.
 
+**History lines: first the register of changes made on purpose** (Brian, 29 Dec 2026). AntCat's lines are
+corrected from the papers, so AntCat now differs from the NGC on purpose in many places (855 NGC citations on
+29 Dec 2026). Each such change is in `~/antcat/bolton_differences/antcat_changes_register.tsv`: what the line
+said before, what it says now, why, when. Before any comparison with a new NGC edition:
+
+```bash
+# WHERE: Mac, repo root. The register is data: it stays in ~/antcat/, never in git.
+python3 bolton/antcat_differences.py --logs ~/antcat/taxonworks_sync/etymology_write_logs \
+  --exports <older export prefixes, oldest first> <newest export prefix> \
+  --hand ~/antcat/bolton_differences/changes_by_hand.tsv \
+  --reasons ~/antcat/literature/statement_check_20261229/reasons_block7[678].tsv \
+  --out ~/antcat/bolton_differences/antcat_changes_register.tsv
+PYTHONPATH=. python3 bolton/compare_history.py --ngc <parse_bolton out>/bolton_species_blocks.jsonl \
+  --antcat <newest export prefix> --decided ~/antcat/bolton_differences/antcat_changes_register.tsv --out <run_dir>
+```
+
+- Rows with result `decided difference` need no action; the column `decided` gives the date, AntCat's line now and
+  the reason. Everything else is open.
+- **After every scripted write to history items:** add the run to `RUNS` in `antcat_differences.py` (it stops on a
+  run it does not know) and build the register again. **After every change by hand on the site:** a row in
+  `changes_by_hand.tsv`, the same day.
+- Check of 29 Dec 2026: against the 6 Dec export the comparison had no new difference that the register did not
+  explain. Repeat this check with each new export: a new unexplained row is a change nobody recorded.
+- When Barry corrects his line in a new edition, the row becomes `present` by itself.
+
 **Depositories** (resolver and diff in one script; inputs from Phases 0-2):
 
 ```bash

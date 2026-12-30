@@ -9,6 +9,8 @@ reported complete are confirmed by the same comparison.
 
   python3 bolton/compare_history.py --ngc NEW/bolton_species_blocks.jsonl --antcat PREFIX --out OUTDIR
       PREFIX = path prefix of bolton/history_items_export.rb's four TSV files (..._history_items.tsv and so on)
+      [--decided REGISTER] = bolton/antcat_differences.py's register: the lines AntCat changed on purpose, with the
+      reason. Always give it (Brian, 29 Dec 2026): without it our own corrections come back as questions.
 
 Every NGC citation on a line of a compared kind gets one result:
   present              AntCat has an item of that kind, for that other name, citing that paper
@@ -18,6 +20,8 @@ Every NGC citation on a line of a compared kind gets one result:
   in free text         a free-text history item of the protonym cites the paper (not yet structured)
   line missing         AntCat has no item of that kind for that other name
   ngc citation unread  the citation could not be read as author, year: page
+  decided difference   AntCat had this citation and changed, moved or deleted it on purpose (--decided); column
+                       "decided" says when, what AntCat has now and why. No action, unless Bolton has changed his line
 For a missing citation the AntCat reference is resolved (Bolton key, then author and year); "ref" says how.
 
 Outputs in OUTDIR:
@@ -133,6 +137,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ('ngc', 'antcat', 'out'):
         ap.add_argument('--' + k, required=True)
+    ap.add_argument('--decided', default='')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -153,6 +158,11 @@ def main():
     items = defaultdict(list)
     for h in rd(a.antcat + '_history_items.tsv'):
         items[h['protonym_id']].append(h)
+
+    reg, used_reg = defaultdict(list), set()         # protonym id -> the lines changed on purpose
+    for n, d in enumerate(rd(a.decided) if a.decided else []):
+        if d['action'] in ('changed', 'deleted', 'moved') and d['old_reference_id']:
+            d['n'] = n; reg[d['protonym_id']].append(d)
 
     # ---- pair NGC entries with AntCat protonyms: epithet + first author + year, then original genus, then full name
     AK = defaultdict(list)
@@ -286,6 +296,20 @@ def main():
             return ns == as_ and (len(ng) <= 1 or not ag or ng == ag or True)
         return ng == ag
 
+    def decided(c, rid, types, pid):
+        """the register's change of the AntCat line this NGC citation agrees with (kind, paper, page), or None"""
+        for d in reg.get(pid, []):
+            if d['type'] in types and ref_matches(c, R.get(d['old_reference_id']), rid) \
+                    and (not nums(c.pages) or nums(c.pages) & nums(d['old_pages'])):
+                return d
+        return None
+
+    def now(d):
+        if d['action'] == 'deleted':
+            return 'deleted'
+        t = f"{d['new_type'] or d['type']}: {d['new_ref_key']}: {d['new_pages']}"
+        return f"moved to protonym {d['moved_to_protonym_id']}, {t}" if d['action'] == 'moved' else t
+
     rows, only = [], []
     summ, acts = Counter(), Counter()
     for b, p in pairs:
@@ -331,6 +355,9 @@ def main():
                             res, hit = 'line missing', None
                 if hit:
                     cited.add(hit['id'])
+                d = decided(c, rid, types, p['id']) if c.author and res != 'present' else None
+                if d:
+                    res = 'decided difference'; used_reg.add(d['n'])
                 summ[(l.kind, res)] += 1
                 if res == 'present':
                     continue
@@ -338,6 +365,7 @@ def main():
                 action = {'citation missing': 'add citation' if solved and c.pages else 'add citation, reference to settle',
                           'line missing': 'new line', 'under another name': 'check the other name',
                           'present, other page': 'check the page', 'in free text': 'none (AntCat free text)',
+                          'decided difference': 'none (changed on purpose)',
                           'ngc citation unread': 'NGC citation to read'}[res]
                 acts[(l.kind, action)] += 1
                 lt = {(h['type'], h['object_protonym_id'], h['object_taxon_id']) for h in same_line}
@@ -355,6 +383,7 @@ def main():
                                  ngc_pages=c.pages, ngc_note=c.note, ref_id=rid, ref=howres,
                                  ref_key=R[rid]['key'] if rid else '',
                                  antcat_has=(f"{other_name(hit)}: {R.get(hit['reference_id'], {}).get('key', '')}: {hit['pages']}" if hit else ''),
+                                 decided=f"{d['date']}, {d['run']}: now {now(d)}. {d['reason']}" if d else '',
                                  ngc_line=l.text[:600]))
         for h in its:
             if h['type'] in {t for ts, _ in KMAP.values() for t in ts} and h['id'] not in cited and h['reference_id']:
@@ -363,7 +392,7 @@ def main():
 
     cols = ['kind', 'result', 'action', 'genus', 'ngc_entry', 'protonym_id', 'antcat_protonym', 'target', 'citation', 'ngc_pages',
             'ngc_note', 'ref_id', 'ref', 'ref_key', 'antcat_has', 'line_type', 'line_object_protonym_id',
-            'line_object_taxon_id', 'protonym_year', 'ref_year', 'elsewhere', 'ngc_line']
+            'line_object_taxon_id', 'protonym_year', 'ref_year', 'elsewhere', 'decided', 'ngc_line']
     with open(f'{a.out}/history_compare_all.tsv', 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=cols, delimiter='\t'); w.writeheader(); w.writerows(rows)
     with open(f'{a.out}/antcat_only.tsv', 'w', newline='', encoding='utf-8') as f:
@@ -372,7 +401,7 @@ def main():
     with open(f'{a.out}/history_compare_summary.txt', 'w', encoding='utf-8') as f:
         f.write(f"NGC entries {len(N)}; AntCat species-group protonyms {sg}; paired {len(pairs)} "
                 f"({len(N) - len(pairs)} NGC entries not paired, {amb} of them ambiguous; {sg - len(paired_p)} AntCat protonyms not paired)\n\n")
-        res = ['present', 'present, other page', 'citation missing', 'line missing', 'under another name', 'in free text', 'ngc citation unread']
+        res = ['present', 'decided difference', 'present, other page', 'citation missing', 'line missing', 'under another name', 'in free text', 'ngc citation unread']
         f.write(f"{'kind':22s}" + ''.join(f"{r[:19]:>20s}" for r in res) + '\n')
         for k in KMAP:
             f.write(f"{k:22s}" + ''.join(f"{summ[(k, r)]:20d}" for r in res) + '\n')
@@ -382,6 +411,8 @@ def main():
             f.write(f"{k:22s}" + ''.join(f"{acts[(k, r)]:26d}" for r in al) + '\n')
         oc = Counter(o['type'] for o in only)
         f.write('\nAntCat items the NGC entry does not cite (AntCat has more): ' + ', '.join(f"{t} {n}" for t, n in oc.most_common()) + '\n')
+        if a.decided:
+            f.write(f"\nLines changed on purpose (register): {sum(map(len, reg.values()))}; the NGC still has the old line for {len(used_reg)} of them\n")
     print(open(f'{a.out}/history_compare_summary.txt').read())
 
 
