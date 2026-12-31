@@ -72,3 +72,10 @@ AntCat #1616 (merged 6355519): `history_items.citation_note`, a note printed aft
 ## Small species-group kinds (2026-11-14)
 
 AntCat #1618 and #1619. Production: dump `antcat-manual-pre-small-kinds-2-20261114-1451`; check 7c863e41, canary b94dd807 (no-op: nothing convertible), write cb544094: 572 lines, 0 errors; structured share 98.1%.
+
+## Free-text status lines behind empty status-act cells (2026-12-30)
+
+`convert_status_block.rb` and `convert_small_kinds_2.rb` take two opt-in flags (Brian, 2026-12-30; plan in the AntCat project, `claude/FREETEXT_STATUS_LINES_PLAN.md`). Without them they behave as before.
+- `LOOSE_PAGES=1`: a citation whose pages are not in AntCat's standard format ("supplementary material, 8", "pl. 8, fig. 3", "436 (in key, footnote), 438") is taken whole as its pages, as typed, when AntCat's own page validation accepts it and it holds no other citation (an author and year, "subsequent authors"). The page reads the same.
+- `PUNCT=1`: stray punctuation is fixed before a line is parsed: " ;" to ";", a final ";" or ";." to ".", "Status as species;" to "Status as species:", "combination in" to "Combination in". Each such line is listed in the output's detail column with its old text; the result is `punctuation_fixed`.
+Offline test on the 17 Dec export: status-block lines parsed 27 of 149 as before, 81 with LOOSE_PAGES, 85 with both.

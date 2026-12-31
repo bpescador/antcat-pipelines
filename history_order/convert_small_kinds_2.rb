@@ -25,6 +25,13 @@
 #         KINDS=comma-separated subset of unresolved,unnecessary,unidentifiable,subgenus,duplicated,nomen_nudum,
 #               combination,designation (default all)
 #         ONLY=protonym ids; LIMIT=n
+#         LOOSE_PAGES=1: a citation whose pages are not in AntCat's standard format ("supplementary material, 8",
+#           "pl. 8, fig. 3", "436 (in key, footnote), 438") is taken whole as its pages, as typed, when AntCat's own
+#           page validation accepts it and it holds no other citation (an author and year, "subsequent authors").
+#           The page reads the same (Brian, 2026-12-30, claude/FREETEXT_STATUS_LINES_PLAN.md).
+#         PUNCT=1: stray punctuation is fixed in a line before it is parsed: " ;" to ";", a final ";" or ";." to
+#           ".", "combination in" to "Combination in" (Brian, 2026-12-30). Each such line is listed in the output's
+#           detail column with its old text.
 # Output: /app/tmp/convert_small_kinds_2_<MODE>_<uuid>.tsv (one row per protonym)
 # Edits:  AntCatBot, automated_edit: true, one request_uuid, one `update` activity per protonym.
 # Rollback of a write: the dump taken before the run, or PaperTrail versions by request_uuid.
@@ -40,6 +47,8 @@ MODE = ENV.fetch('MODE', 'check')
 raise 'MODE must be check or write' unless %w[check write].include?(MODE)
 ONLY = ENV['ONLY']&.split(',')&.map(&:to_i)
 LIMIT = ENV['LIMIT']&.to_i
+LOOSE_PAGES = ENV['LOOSE_PAGES'] == '1'
+PUNCT = ENV['PUNCT'] == '1'
 EDIT_SUMMARY = '[automated] Convert free-text history lines to structured history items (claude/HISTORY_ORDER.md)'
 
 D = History::Definitions
@@ -52,7 +61,8 @@ F = Taxt::StandardHistoryItemFormats
 # the item's citation_note (AntCat #1616), so the page stays the same.
 NOTE = '(?: (?<note>\\[[^\\[\\];]*\\]|\\([^();]*\\)))?'
 NOTE_ANON = '(?: (?:\\[[^\\[\\];]*\\]|\\([^();]*\\)))?'
-CITE_ANON = "\\{ref \\d+\\}: #{F::PAGINATION_MANY}#{NOTE_ANON}"
+CITE_ANON = LOOSE_PAGES ? "\\{ref \\d+\\}: (?:#{F::PAGINATION_MANY}#{NOTE_ANON}|[^;{}<>]+?)" :
+                          "\\{ref \\d+\\}: #{F::PAGINATION_MANY}#{NOTE_ANON}"
 CITATIONS_WITH_NOTES = "#{CITE_ANON}(?:; #{CITE_ANON})*"
 CITE_RE = /\{ref (?<rid>\d+)\}: (?<pages>#{F::PAGINATION_MANY})#{NOTE}/
 NOTE_OK = ->(note) { note.nil? || (note.length <= HistoryItem::CITATION_NOTE_MAX_LENGTH && note.match?(HistoryItem::VALID_CITATION_NOTE_REGEX)) }
@@ -132,11 +142,26 @@ def ref_year(rid)
   REF_YEARS.fetch(rid) { REF_YEARS[rid] = Reference.where(id: rid).pick(:year) }
 end
 
+# Pages that hold another citation are never taken loosely: "63 (in key), Mayr, 1863: 435", "227, subsequent authors".
+EMBEDDED_CITATION = /[[:upper:]][[:alpha:]'-]+(?:,| &| et al\.?| in )[^:]*\d{4}|\d{4}[a-z]?: |subsequent authors|all authors/
+LOOSE_CITE_RE = /\A\{ref (?<rid>\d+)\}: (?<pages>[^;{}<>]+)\z/
+def one_cite(text)
+  if (c = text.match(/\A#{CITE_RE}\z/)) then [c[:rid].to_i, c[:pages], c[:note]]
+  elsif LOOSE_PAGES && (c = text.match(LOOSE_CITE_RE)) && !c[:pages].match?(EMBEDDED_CITATION)
+    [c[:rid].to_i, c[:pages], nil]
+  end
+end
+
 def cites_of(text)
   return [] if text.nil?
-  list = text.to_enum(:scan, CITE_RE).map { Regexp.last_match }
-  return if list.map(&:to_s).join('; ') != text
-  list.map { |c| [c[:rid].to_i, c[:pages], c[:note]] }
+  list = text.split('; ').map { |c| one_cite(c) }
+  return if list.any?(&:nil?)
+  list
+end
+
+def normalize(text)
+  return text unless PUNCT && text
+  text.gsub(' ;', ';').sub(/;\.?\z/, '.').sub(/\Acombination in /, 'Combination in ')
 end
 
 def body(cites)
@@ -212,9 +237,9 @@ protonym_ids.each do |pid|
       held = []
       groups.each do |g|
         next unless g.items.size == 1 && g.items.first.type == D::TAXT
-        plan = plan_text(g.items.first.taxt)
+        plan = plan_text(normalize(g.items.first.taxt))
         if plan.is_a?(String) then held << plan
-        elsif plan then plans[g.items.first.id] = plan
+        elsif plan then plans[g.items.first.id] = plan.merge(orig: g.items.first.taxt)
         end
       end
       raise Reject, "nothing convertible#{held.any? ? " (#{held.uniq.join('; ')})" : ''}" if plans.empty?
@@ -268,20 +293,24 @@ protonym_ids.each do |pid|
         raise Reject, "page differs from prediction at line #{first + 1}: got #{after[first].to_s[0, 110].inspect}, " \
                       "expected #{expected[first].to_s[0, 110].inspect}"
       end
-      shown = after.size == before.size ? after.zip(before).map { |a, b| Detax[a].to_s == Detax[b].to_s ? :same : (Detax[a].to_s == Detax["#{b}."].to_s ? :stop : :other) } : []
+      # A line fixed by PUNCT is compared with its fixed text: punctuation is the only change allowed there.
+      punct_lines = plans.values.map { |pl| pl[:orig] }.select { |t| normalize(t) != t }
+      before_cmp = before.map { |b| punct_lines.include?(b) ? normalize(b) : b }
+      shown = after.size == before.size ? after.zip(before_cmp).map { |a, b| Detax[a].to_s == Detax[b].to_s ? :same : (Detax[a].to_s == Detax["#{b}."].to_s ? :stop : :other) } : []
       if shown.include?(:other)
-        before.zip(after).each do |b, a|
+        before_cmp.zip(after).each do |b, a|
           next if Detax[a].to_s == Detax[b].to_s || Detax[a].to_s == Detax["#{b}."].to_s
           raise Reject, "wording would change: #{Detax[b].to_s[0, 90].inspect}" unless words_and_cites(a) == words_and_cites(b)
         end
       end
       result =
         if after.size < before.size then 'lines_merged'
+        elsif punct_lines.any? then 'punctuation_fixed'
         elsif shown.all?(:same) then 'identical'
         elsif shown.none?(:other) then 'identical_except_full_stop'
         else 'year_order_fixed'
         end
-      detail = held.uniq.join('; ')
+      detail = (held.uniq + punct_lines.map { |t| "punctuation, was: #{t[0, 150]}" }).join('; ')
       raise ActiveRecord::Rollback if MODE == 'check'
     end
   rescue Reject => e

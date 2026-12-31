@@ -29,6 +29,13 @@
 #
 # Env:    MODE=check (default) | MODE=write
 #         KINDS=comma-separated subset of status,junior,senior,subspecies (default all)
+#         LOOSE_PAGES=1: a citation whose pages are not in AntCat's standard format ("supplementary material, 8",
+#           "pl. 8, fig. 3", "436 (in key, footnote), 438") is taken whole as its pages, as typed, when AntCat's own
+#           page validation accepts it and it holds no other citation (an author and year, "subsequent authors").
+#           The page reads the same (Brian, 2026-12-30, claude/FREETEXT_STATUS_LINES_PLAN.md).
+#         PUNCT=1: stray punctuation is fixed in a line before it is parsed: " ;" to ";", a final ";" or ";." to
+#           ".", "Status as species;" to "Status as species:" (Brian, 2026-12-30). Each such line is listed in
+#           the output's detail column with its old text.
 #         ONLY=protonym ids (comma-separated); LIMIT=n (first n protonyms)
 # Output: /app/tmp/convert_status_block_<MODE>_<uuid>.tsv (one row per protonym)
 # Edits:  AntCatBot, automated_edit: true, one request_uuid. One `update` activity per protonym
@@ -52,6 +59,8 @@ MODE = ENV.fetch('MODE', 'check')
 raise 'MODE must be check or write' unless %w[check write].include?(MODE)
 ONLY = ENV['ONLY']&.split(',')&.map(&:to_i)
 LIMIT = ENV['LIMIT']&.to_i
+LOOSE_PAGES = ENV['LOOSE_PAGES'] == '1'
+PUNCT = ENV['PUNCT'] == '1'
 EDIT_SUMMARY = '[automated] Convert free-text status history (Status as species, Junior/Senior synonym of, ' \
                'Subspecies of) to structured history items (claude/HISTORY_ORDER.md)'
 
@@ -74,11 +83,27 @@ KINDS = (ENV['KINDS']&.split(',') || KIND_DEFS.keys).tap { |k| raise "unknown KI
 # the item's citation_note (AntCat #1616), so the page stays the same.
 NOTE = '(?: (?<note>\\[[^\\[\\];]*\\]|\\([^();]*\\)))?'
 NOTE_ANON = '(?: (?:\\[[^\\[\\];]*\\]|\\([^();]*\\)))?'
-CITE_ANON = "\\{ref \\d+\\}: #{F::PAGINATION_MANY}#{NOTE_ANON}"
+CITE_ANON = LOOSE_PAGES ? "\\{ref \\d+\\}: (?:#{F::PAGINATION_MANY}#{NOTE_ANON}|[^;{}<>]+?)" :
+                          "\\{ref \\d+\\}: #{F::PAGINATION_MANY}#{NOTE_ANON}"
 CITATIONS_WITH_NOTES = "#{CITE_ANON}(?:; #{CITE_ANON})*"
 CITE_RE = /\{ref (?<rid>\d+)\}: (?<pages>#{F::PAGINATION_MANY})#{NOTE}/
 NOTE_OK = ->(note) { note.nil? || (note.length <= HistoryItem::CITATION_NOTE_MAX_LENGTH && note.match?(HistoryItem::VALID_CITATION_NOTE_REGEX)) }
 def cite_text(rid, pages, note) = "{ref #{rid}}: #{pages}#{" #{note}" if note}"
+# Pages that hold another citation are never taken loosely: "63 (in key), Mayr, 1863: 435", "455, Saunders, E. 1880: 212",
+# "227, subsequent authors".
+EMBEDDED_CITATION = /[[:upper:]][[:alpha:]'-]+(?:,| &| et al\.?| in )[^:]*\d{4}|\d{4}[a-z]?: |subsequent authors|all authors/
+LOOSE_CITE_RE = /\A\{ref (?<rid>\d+)\}: (?<pages>[^;{}<>]+)\z/
+# One citation of a line: [rid, pages, note], or nil.
+def one_cite(text)
+  if (c = text.match(/\A#{CITE_RE}\z/)) then [c[:rid].to_i, c[:pages], c[:note]]
+  elsif LOOSE_PAGES && (c = text.match(LOOSE_CITE_RE)) && !c[:pages].match?(EMBEDDED_CITATION)
+    [c[:rid].to_i, c[:pages], nil]
+  end
+end
+def normalize(text)
+  return text unless PUNCT && text
+  text.gsub(' ;', ';').sub(/;\.?\z/, '.').sub(/\AStatus as species; /, 'Status as species: ')
+end
 LINE_RE = /\A(?<label>Status as species|Junior synonym of|Senior synonym of|Subspecies of)(?: \{(?<tag>prott|prottac|tax|taxac) (?<oid>\d+)\})?: (?<cites>#{CITATIONS_WITH_NOTES})(?<stop>\.?)\z/
 LABEL_KIND = KIND_DEFS.to_h { |k, d| [d[:label], k] }
 
@@ -99,10 +124,9 @@ def parse(text)
   m = text.to_s.match(LINE_RE) or return
   kind = LABEL_KIND[m[:label]]
   return if KIND_DEFS[kind][:object] != m[:tag].present?
-  cites = m[:cites].to_enum(:scan, CITE_RE).map { Regexp.last_match }
-  return unless cites.map(&:to_s).join('; ') == m[:cites]
-  { kind: kind, label: m[:label], tag: m[:tag], oid: m[:oid]&.to_i, stop: m[:stop],
-    cites: cites.map { |c| [c[:rid].to_i, c[:pages], c[:note]] } }
+  cites = m[:cites].split('; ').map { |c| one_cite(c) }
+  return if cites.any?(&:nil?)
+  { kind: kind, label: m[:label], tag: m[:tag], oid: m[:oid]&.to_i, stop: m[:stop], cites: cites }
 end
 
 # The structured object for a parsed line: [object_protonym_id, force_author_citation], or a reason string.
@@ -137,7 +161,7 @@ def line_text(kind, object_id, flag, cites)
 end
 
 def plan_line(hi)
-  p = parse(hi.taxt) or return
+  p = parse(normalize(hi.taxt)) or return
   return unless KINDS.include?(p[:kind])
   p[:self_id] = hi.protonym_id
   obj = structured_object(p)
@@ -150,7 +174,7 @@ def plan_line(hi)
     pages.length <= HistoryItem::PAGES_MAX_LENGTH && pages.match?(HistoryItem::VALID_PAGES_REGEX)
   end
   return 'object name would change' if Detax[old_prefix(p)].to_s != Detax[prefix(p[:kind], object_id, flag)].to_s
-  { kind: p[:kind], object_id: object_id, flag: flag, cites: p[:cites] }
+  { kind: p[:kind], object_id: object_id, flag: flag, cites: p[:cites], orig: hi.taxt }
 end
 
 class Reject < StandardError; end
@@ -238,15 +262,17 @@ protonym_ids.each do |pid|
       end
       shown_before = before.map { |t| Detax[t].to_s }
       shown_after = after.map { |t| Detax[t].to_s }
+      punct_lines = plans.values.map { |pl| pl[:orig] }.select { |t| normalize(t) != t }
       result =
         if shown_after == shown_before then 'identical'
+        elsif punct_lines.any? then 'punctuation_fixed'
         elsif shown_after.size == shown_before.size &&
               shown_after.zip(shown_before).all? { |a, b| a == b || a == "#{b}." }
           'identical_except_full_stop'
         elsif after.size < before.size then 'lines_merged'
         else 'year_order_fixed'
         end
-      detail = held_lines.uniq.join('; ')
+      detail = (held_lines.uniq + punct_lines.map { |t| "punctuation, was: #{t[0, 150]}" }).join('; ')
       raise ActiveRecord::Rollback if MODE == 'check'
     end
   rescue Reject => e
