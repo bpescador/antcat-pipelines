@@ -75,6 +75,9 @@
 #                     protonym has a combination in that genus from that reference already.
 #                     A Taxt item may give after_combination_from (a reference id) instead of a position: it goes right
 #                     after the protonym's one combination from that reference, for a note on that combination.
+#   kind history_item_create also makes a first StatusAsSpecies line (reference_id, pages). after_status_block: true puts
+#                     a Taxt, StatusAsSpecies or JuniorSynonymOf item after the last line on the status of the name.
+#                     For published acts AntCat records but does not follow (Brian, 1 Jan 2027).
 #   Added 24 Dec 2026 by AntCat: Reference PDFs (Brian's yes to six page corrections):
 #   kind protonym_authorship record_id = protonym id; field pages: the pages of the original description (the
 #                     citation record, with its reference). label = "<name>|<reference id>": held unless the protonym
@@ -131,11 +134,13 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'protonym_authorship' => %w[pages],
                 'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id unresolved_homonym],
                 'history_item' => %w[type reference_id pages],
-                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor CombinationIn] }.freeze
+                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor CombinationIn StatusAsSpecies] }.freeze
 # A new CombinationIn item without a position goes after the last combination of the protonym, or before the first of
 # these, or last.
 AFTER_COMBINATIONS = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf].freeze
-CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position after_combination_from].freeze
+CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position after_combination_from after_status_block].freeze
+# The lines on the status of a species-group name, for after_status_block.
+STATUS_BLOCK = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf].freeze
 STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
 CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn AsRankOf].freeze
 DELETE_STRUCTURED_TYPES = (%w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy] +
@@ -567,6 +572,20 @@ groups.each do |group, grows|
           items = p.history_items.where(type: 'CombinationIn', reference_id: source).pluck(:position)
           raise Reject, "#{p.id}: #{items.size} combinations from reference #{source}, not 1" unless items.size == 1
           attrs['position'] = items.first + 1 if items.first < p.history_items.maximum(:position)
+        end
+        if attrs.delete('after_status_block')
+          raise Reject, "#{p.id}: after_status_block is not for #{r['field']}" unless %w[Taxt StatusAsSpecies JuniorSynonymOf].include?(r['field'])
+          raise Reject, "#{p.id}: after_status_block goes without a position" if attrs.key?('position')
+          last = p.history_items.where(type: STATUS_BLOCK).maximum(:position) or raise Reject, "#{p.id}: no status lines"
+          attrs['position'] = last + 1 if last < p.history_items.maximum(:position)
+        end
+        if %w[StatusAsSpecies JuniorSynonymOf].include?(r['field']) && attrs['reference_id'] &&
+           p.history_items.where(type: r['field'], reference_id: attrs['reference_id']).exists?
+          raise Reject, "#{p.id}: has a #{r['field']} line from reference #{attrs['reference_id']} already"
+        end
+        if r['field'] == 'StatusAsSpecies'
+          raise Reject, "#{p.id}: has StatusAsSpecies lines, use history_item_add" if p.history_items.where(type: 'StatusAsSpecies').where.not(reference_id: rows.select { |x| x['record_id'] == r['record_id'] && x['field'] == 'StatusAsSpecies' }.map { |x| JSON.parse(x['new'])['reference_id'] }).exists?
+          raise Reject, "#{p.id}: StatusAsSpecies needs reference_id and pages" unless Reference.exists?(attrs['reference_id']) && attrs['pages'].present?
         end
         if r['field'] == 'CombinationIn'
           raise Reject, "#{p.id}: a combination needs object_taxon_id, reference_id and pages only" unless attrs.keys.sort == %w[object_taxon_id pages reference_id]
