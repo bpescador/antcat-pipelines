@@ -69,6 +69,10 @@
 #                     kept); T is in DELETE_STRUCTURED_TYPES. Held unless all six parts are as stored and it has no taxt.
 #   kind history_item_create also makes UnnecessaryReplacementNameFor (object_taxon_id; reference_id and pages optional).
 #   kind taxon_status also takes unresolved_homonym (true or false).
+#   Added 1 Jan 2027 by AntCat: Reference PDFs (Brian: record the combinations of Baroni Urbani & De Andrade 2007):
+#   kind history_item_create also makes CombinationIn (object_taxon_id, reference_id, pages; position worked out on the
+#                     live record, see AFTER_COMBINATIONS). Held unless the object is a genus or subgenus, and if the
+#                     protonym has a combination in that genus from that reference already.
 #   Added 24 Dec 2026 by AntCat: Reference PDFs (Brian's yes to six page corrections):
 #   kind protonym_authorship record_id = protonym id; field pages: the pages of the original description (the
 #                     citation record, with its reference). label = "<name>|<reference id>": held unless the protonym
@@ -125,7 +129,10 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
                 'protonym_authorship' => %w[pages],
                 'taxon_status' => %w[status current_taxon_id homonym_replaced_by_id unresolved_homonym],
                 'history_item' => %w[type reference_id pages],
-                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor] }.freeze
+                'history_item_create' => %w[Taxt JuniorSynonymOf SeniorSynonymOf UnnecessaryReplacementNameFor CombinationIn] }.freeze
+# A new CombinationIn item without a position goes after the last combination of the protonym, or before the first of
+# these, or last.
+AFTER_COMBINATIONS = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf].freeze
 CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position].freeze
 STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
 CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn AsRankOf].freeze
@@ -553,12 +560,29 @@ groups.each do |group, grows|
         same = { type: r['field'], taxt: attrs['taxt'], object_protonym_id: attrs['object_protonym_id'],
                  object_taxon_id: attrs['object_taxon_id'], reference_id: attrs['reference_id'], pages: attrs['pages'] }
         raise Reject, "#{p.id}: an identical #{r['field']} item exists" if p.history_items.where(same).exists?
+        if r['field'] == 'CombinationIn'
+          raise Reject, "#{p.id}: a combination needs object_taxon_id, reference_id and pages only" unless attrs.keys.sort == %w[object_taxon_id pages reference_id]
+          genus = Taxon.find_by(id: attrs['object_taxon_id'])
+          raise Reject, "#{p.id}: #{attrs['object_taxon_id']} is not a genus or subgenus" unless %w[Genus Subgenus].include?(genus&.type)
+          raise Reject, "#{p.id}: reference #{attrs['reference_id']} not found" unless Reference.exists?(attrs['reference_id'])
+          if p.history_items.where(type: 'CombinationIn', object_taxon_id: genus.id, reference_id: attrs['reference_id']).exists?
+            raise Reject, "#{p.id}: has this combination from this reference already"
+          end
+          last = p.history_items.where(type: 'CombinationIn').maximum(:position)
+          place = last ? last + 1 : p.history_items.where(type: AFTER_COMBINATIONS).minimum(:position)
+          attrs['position'] = place if place && place <= p.history_items.maximum(:position)
+        end
+        order = HistoryItem.where(protonym_id: p.id).order(:position).pluck(:id)
         hi = p.history_items.new(attrs.merge('type' => r['field']))
         raise Reject, "#{p.id}: new #{r['field']} item invalid: #{hi.errors.full_messages.join('; ')}" unless hi.valid?
         hi.save!
         hi = HistoryItem.find(hi.id)
         positions = HistoryItem.where(protonym_id: p.id).pluck(:position)
         raise Reject, "#{p.id}: positions not unique after the new item" unless positions.uniq.size == positions.size
+        if HistoryItem.where(protonym_id: p.id).where.not(id: hi.id).order(:position).pluck(:id) != order
+          raise Reject, "#{p.id}: the order of the other items changed"
+        end
+        raise Reject, "#{p.id}: new item not at position #{attrs['position']}" if attrs['position'] && hi.position != attrs['position']
         details[p.id] = [details[p.id], "created item #{hi.id} at position #{hi.position}: #{hi.to_taxt}"].compact.join(' | ')
         hi.create_activity(Activity::CREATE, bot, edit_summary: SUMMARY['history_item_create']).update_columns(automated_edit: true)
       end

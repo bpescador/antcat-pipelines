@@ -65,6 +65,8 @@ grep -q 'have different protonyms' gender/apply_grouped_changes.rb && grep -q 'n
   || { echo "TRIPWIRE: apply_grouped_changes.rb safeguards missing"; fail=1; }
 grep -q "already cites reference" gender/apply_grouped_changes.rb && grep -q "no #{spec\['type'\]} line for that name" gender/apply_grouped_changes.rb \
   || { echo "TRIPWIRE: apply_grouped_changes.rb history_item_add safeguards missing (existing line, no duplicate citation)"; fail=1; }
+grep -q 'has this combination from this reference already' gender/apply_grouped_changes.rb && grep -q 'the order of the other items changed' gender/apply_grouped_changes.rb \
+  || { echo "TRIPWIRE: apply_grouped_changes.rb new-combination safeguards missing"; fail=1; }
 grep -q 'no taxon of the group moves between these protonyms' gender/apply_grouped_changes.rb && grep -q 'original combinations after the group, not 1' gender/apply_grouped_changes.rb \
   && grep -q 'not the subfamily of its genus' gender/apply_grouped_changes.rb && grep -q 'deleted_protonym_' gender/run_grouped_write.sh \
   || { echo "TRIPWIRE: apply_grouped_changes.rb field kinds of 21 Dec 2026 lost a safeguard"; fail=1; }
