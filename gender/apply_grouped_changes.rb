@@ -73,6 +73,8 @@
 #   kind history_item_create also makes CombinationIn (object_taxon_id, reference_id, pages; position worked out on the
 #                     live record, see AFTER_COMBINATIONS). Held unless the object is a genus or subgenus, and if the
 #                     protonym has a combination in that genus from that reference already.
+#                     A Taxt item may give after_combination_from (a reference id) instead of a position: it goes right
+#                     after the protonym's one combination from that reference, for a note on that combination.
 #   Added 24 Dec 2026 by AntCat: Reference PDFs (Brian's yes to six page corrections):
 #   kind protonym_authorship record_id = protonym id; field pages: the pages of the original description (the
 #                     citation record, with its reference). label = "<name>|<reference id>": held unless the protonym
@@ -133,7 +135,7 @@ KIND_FIELDS = { 'name_gender' => %w[gender], 'taxon_name' => %w[name], 'taxon_de
 # A new CombinationIn item without a position goes after the last combination of the protonym, or before the first of
 # these, or last.
 AFTER_COMBINATIONS = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf].freeze
-CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position].freeze
+CREATE_KEYS = %w[taxt object_protonym_id object_taxon_id reference_id pages position after_combination_from].freeze
 STRUCTURED_KEYS = %w[type subtype object_protonym_id object_taxon_id reference_id pages].freeze
 CITATION_DELETE_TYPES = %w[StatusAsSpecies SubspeciesOf JuniorSynonymOf SeniorSynonymOf CombinationIn AsRankOf].freeze
 DELETE_STRUCTURED_TYPES = (%w[JuniorPrimaryHomonymOf JuniorSecondaryHomonymOf UnresolvedJuniorHomonymOf HomonymReplacedBy] +
@@ -560,6 +562,12 @@ groups.each do |group, grows|
         same = { type: r['field'], taxt: attrs['taxt'], object_protonym_id: attrs['object_protonym_id'],
                  object_taxon_id: attrs['object_taxon_id'], reference_id: attrs['reference_id'], pages: attrs['pages'] }
         raise Reject, "#{p.id}: an identical #{r['field']} item exists" if p.history_items.where(same).exists?
+        if (source = attrs.delete('after_combination_from'))
+          raise Reject, "#{p.id}: after_combination_from is for a Taxt item without a position" unless r['field'] == 'Taxt' && !attrs.key?('position')
+          items = p.history_items.where(type: 'CombinationIn', reference_id: source).pluck(:position)
+          raise Reject, "#{p.id}: #{items.size} combinations from reference #{source}, not 1" unless items.size == 1
+          attrs['position'] = items.first + 1 if items.first < p.history_items.maximum(:position)
+        end
         if r['field'] == 'CombinationIn'
           raise Reject, "#{p.id}: a combination needs object_taxon_id, reference_id and pages only" unless attrs.keys.sort == %w[object_taxon_id pages reference_id]
           genus = Taxon.find_by(id: attrs['object_taxon_id'])
